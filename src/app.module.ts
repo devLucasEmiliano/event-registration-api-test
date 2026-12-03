@@ -4,6 +4,9 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { validate } from './config/env.validation.js';
+import { APP_FILTER, APP_PIPE } from '@nestjs/core';
+import { HttpErrorFilter } from './common/filters/http-error.filter.js';
+import { validationPipe } from './common/validation.pipe.js';
 
 @Module({
   imports: [
@@ -19,6 +22,10 @@ import { validate } from './config/env.validation.js';
     }),
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    { provide: APP_PIPE, useValue: validationPipe },
+    { provide: APP_FILTER, useClass: HttpErrorFilter },
+  ],
 })
 export class AppModule {}
