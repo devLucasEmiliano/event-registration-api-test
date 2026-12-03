@@ -59,6 +59,7 @@ pids
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # Local tooling
+/docs
 /.claude
 /CLAUDE.md
 /AGENTS.md
