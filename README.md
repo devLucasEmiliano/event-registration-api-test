@@ -6,7 +6,7 @@ O objetivo é criar e consultar pagamentos integrados ao gateway Juntos Se Faz, 
 
 ## Estado atual
 
-O repositório tem a estrutura inicial do NestJS, com uma rota de exemplo (`GET /`) e os testes dela, a configuração por variáveis de ambiente e o PostgreSQL local via Docker Compose. A API ainda não se conecta ao banco. Faltam essa conexão (TypeORM e migrations), os módulos de eventos, inscrições e pagamentos, a integração com o gateway e o Swagger. A documentação de cada parte entra neste README junto com o código.
+O repositório tem a estrutura inicial do NestJS, com uma rota de exemplo (`GET /`) e os testes dela, a configuração por variáveis de ambiente e a conexão com o PostgreSQL local pelo TypeORM, com a CLI de migrations configurada. O banco ainda não tem tabelas. Faltam os módulos de eventos, inscrições e pagamentos, a integração com o gateway e o Swagger. A documentação de cada parte entra neste README junto com o código.
 
 ## Tecnologias
 
@@ -14,6 +14,7 @@ O repositório tem a estrutura inicial do NestJS, com uma rota de exemplo (`GET 
 - Node.js 26 como runtime
 - Bun como gerenciador de pacotes
 - PostgreSQL 18, executado localmente via Docker Compose
+- TypeORM 1.1, com o esquema do banco criado por migrations
 - Vitest para os testes
 - oxlint e Prettier para lint e formatação
 
@@ -42,7 +43,21 @@ Depois inicie a API:
 bun run start:dev
 ```
 
-A API sobe em `http://localhost:3000`. Para usar outra porta, altere `PORT` no `.env`.
+A API sobe em `http://localhost:3000`. Para usar outra porta, altere `PORT` no `.env`. Ela precisa do banco no ar: com o PostgreSQL parado, tenta conectar dez vezes, por cerca de 30 segundos, e encerra com erro.
+
+### Migrations
+
+O TypeORM não altera tabelas sozinho (`synchronize: false`). O esquema muda só por migrations, que ficam em `src/database/migrations` e rodam pela CLI do TypeORM:
+
+```bash
+# aplica as migrations pendentes
+bun run typeorm migration:run -d src/database/data-source.ts
+
+# desfaz a última migration aplicada
+bun run typeorm migration:revert -d src/database/data-source.ts
+```
+
+Ainda não há migrations. A primeira entra junto com a tabela de eventos.
 
 ## Variáveis de ambiente
 
@@ -67,6 +82,8 @@ A resposta esperada é `200 {"status":"ok","environment":"staging","simulated":t
 
 ## Como testar
 
+Os testes e2e sobem a aplicação inteira, então precisam do banco no ar (`docker compose up -d`). Os unitários não usam o banco.
+
 ```bash
 # testes unitários
 bun run test
@@ -85,3 +102,4 @@ Uso o Claude Code, da Anthropic. A estrutura inicial do projeto veio do `nest ne
 | README inicial | Redação do texto, a partir de decisões que tomei respondendo a perguntas da ferramenta. | Revisei o texto e conferi que os comandos de instalação, execução e testes funcionam na minha máquina. |
 | Configuração por variáveis de ambiente | `.env.example`, validação das variáveis na subida (`src/config/env.validation.ts`) e os testes dela. | Rodei os testes unitários e o e2e, subi a API com e sem `.env` para ver a subida falhar citando as variáveis que faltam, e chamei `GET /health` do gateway com o token real (resposta 200). |
 | Docker Compose do banco | Explicação de cada linha do `compose.yaml`, que escrevi à mão, diagnóstico de um mapeamento de porta errado e redação do trecho deste README sobre o banco. | Subi o contêiner, consultei a versão do banco com `psql` dentro dele e conferi a porta publicada com `docker compose port db 5432`. |
+| Conexão com o banco e migrations | Passo a passo e explicação da configuração do TypeORM (`TypeOrmModule.forRootAsync`, `src/database/data-source.ts` e o script `typeorm`), que escrevi à mão. Antes, a ferramenta testou a CLI de migrations em ESM no Node 26 em uma pasta descartável, e depois conferiu cada passo meu. Também redigiu o trecho deste README sobre migrations. | Subi a API e vi a conexão no log, rodei lint, build e os testes unitários e e2e, e criei, apliquei e desfiz uma migration vazia pela CLI. Com o banco parado, a API encerra com erro depois de dez tentativas. |
