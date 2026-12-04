@@ -136,11 +136,15 @@ export class PaymentsService {
   async decline(id: string): Promise<Payment> {
     const { registrationId } = await this.findOne(id);
     return this.dataSource.transaction(async (manager) => {
-      await this.lockRegistration(manager, registrationId);
+      const registration = await this.lockRegistration(manager, registrationId);
       // Relido com a trava: o pagamento lido acima pode já ter mudado.
       const payment = await manager.findOneByOrFail(Payment, { id });
 
+      const now = new Date();
+      // Mesma ordem de approve: o pagamento primeiro, depois a inscrição. Uma
+      // reserva vencida fica para a expiração, que grava expired, não declined.
       payment.decline();
+      registration.assertAcceptsPayment(now);
       // Sem ID, a cobrança ainda não existe no gateway: não há o que recusar lá.
       if (payment.gatewayPaymentId !== null) {
         await this.gateway.decline(payment.gatewayPaymentId);

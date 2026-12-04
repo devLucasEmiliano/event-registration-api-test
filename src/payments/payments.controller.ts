@@ -290,7 +290,7 @@ export class PaymentsController {
   @ApiOperation({
     summary: 'Recusa um pagamento pendente',
     description:
-      'Faz o papel da notificação de pagamento recusado que um gateway real enviaria, porque no staging não há pagador nem webhook. A requisição não tem corpo. A API chama a recusa no gateway Juntos Se Faz e, se ele responder com sucesso, grava o pagamento como `declined`. Um pagamento que ainda não foi registrado no gateway é recusado só na API, sem chamar o gateway. A inscrição segue `pending` e aceita um novo pagamento enquanto a reserva estiver no prazo. Se o gateway falhar ou não responder a tempo, nada muda.',
+      'Faz o papel da notificação de pagamento recusado que um gateway real enviaria, porque no staging não há pagador nem webhook. A requisição não tem corpo. A API chama a recusa no gateway Juntos Se Faz e, se ele responder com sucesso, grava o pagamento como `declined`. O pagamento precisa estar `pending`, e a reserva da inscrição, no prazo. Um pagamento que ainda não foi registrado no gateway é recusado só na API, sem chamar o gateway. A inscrição segue `pending` e aceita um novo pagamento enquanto a reserva estiver no prazo. Se o gateway falhar ou não responder a tempo, nada muda.',
   })
   @ApiParam({ name: 'id', format: 'uuid', description: 'ID do pagamento.' })
   @ApiOkResponse({
@@ -319,13 +319,37 @@ export class PaymentsController {
     },
   })
   @ApiConflictResponse({
-    description: 'O pagamento não está pendente.',
+    description:
+      'O pagamento não pode ser recusado: não está pendente, a inscrição não está pendente ou a reserva venceu.',
     type: ErrorResponseDto,
-    example: {
-      statusCode: 409,
-      code: 'PAYMENT_NOT_PENDING',
-      message: 'O pagamento não está pendente.',
-      details: [],
+    examples: {
+      PAYMENT_NOT_PENDING: {
+        summary: 'Pagamento não está pendente',
+        value: {
+          statusCode: 409,
+          code: 'PAYMENT_NOT_PENDING',
+          message: 'O pagamento não está pendente.',
+          details: [],
+        },
+      },
+      REGISTRATION_NOT_PENDING: {
+        summary: 'Inscrição não está pendente',
+        value: {
+          statusCode: 409,
+          code: 'REGISTRATION_NOT_PENDING',
+          message: 'A inscrição não está pendente.',
+          details: [],
+        },
+      },
+      RESERVATION_EXPIRED: {
+        summary: 'Reserva vencida',
+        value: {
+          statusCode: 409,
+          code: 'RESERVATION_EXPIRED',
+          message: 'O prazo da reserva venceu.',
+          details: [],
+        },
+      },
     },
   })
   @ApiBadGatewayResponse({

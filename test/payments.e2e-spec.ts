@@ -611,6 +611,48 @@ describe('Payments (e2e)', () => {
       });
     });
 
+    it('answers 409 RESERVATION_EXPIRED when declining on an overdue reservation', async () => {
+      const { registration, payment } = await createPayment();
+      await registrations.update(registration.id, {
+        expiresAt: new Date(Date.now() - 1000),
+      });
+
+      const response = await decline(payment.id).expect(409);
+
+      expect(response.body).toEqual({
+        statusCode: 409,
+        code: 'RESERVATION_EXPIRED',
+        message: 'O prazo da reserva venceu.',
+        details: [],
+      });
+      expect(gateway.decline).not.toHaveBeenCalled();
+      expect(await payments.findOneByOrFail({ id: payment.id })).toMatchObject({
+        status: 'pending',
+      });
+    });
+
+    it('changes nothing when the gateway fails on decline', async () => {
+      const { payment } = await createPayment();
+      gateway.decline.mockRejectedValueOnce(
+        new GatewayError(
+          'GATEWAY_ERROR',
+          'Falha na comunicação com o gateway de pagamento.',
+        ),
+      );
+
+      const response = await decline(payment.id).expect(502);
+
+      expect(response.body).toEqual({
+        statusCode: 502,
+        code: 'GATEWAY_ERROR',
+        message: 'Falha na comunicação com o gateway de pagamento.',
+        details: [],
+      });
+      expect(await payments.findOneByOrFail({ id: payment.id })).toMatchObject({
+        status: 'pending',
+      });
+    });
+
     it('declines a payment without gateway id without calling the gateway', async () => {
       const registration = await createRegistration();
       const payment = await insertPaymentWithoutGatewayId(registration.id);
