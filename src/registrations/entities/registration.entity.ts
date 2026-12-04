@@ -4,12 +4,14 @@ import {
   Entity,
   JoinColumn,
   ManyToOne,
+  OneToMany,
   PrimaryGeneratedColumn,
   type Relation,
   UpdateDateColumn,
 } from 'typeorm';
 import { DomainError } from '../../common/errors/domain.error.js';
 import { Event } from '../../events/entities/event.entity.js';
+import { Payment } from '../../payments/entities/payment.entity.js';
 
 export const REGISTRATION_STATUSES = [
   'pending',
@@ -57,6 +59,9 @@ export class Registration {
 
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt: Date;
+
+  @OneToMany(() => Payment, (payment) => payment.registration)
+  payments: Relation<Payment[]>;
 
   // Só uma inscrição pendente e dentro do prazo aceita pagamento.
   assertAcceptsPayment(now: Date): void {
