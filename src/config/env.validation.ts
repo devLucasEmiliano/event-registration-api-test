@@ -8,6 +8,7 @@ import {
   IsUrl,
   Max,
   Min,
+  MinLength,
   validateSync,
 } from 'class-validator';
 
@@ -38,6 +39,14 @@ export class EnvironmentVariables {
   @IsInt()
   @Min(1)
   RESERVATION_TTL_MINUTES: number = 30;
+
+  @IsString()
+  @MinLength(32)
+  ADMIN_API_KEY: string;
+
+  @IsString()
+  @MinLength(32)
+  CLIENT_API_KEY: string;
 }
 
 export function validate(
@@ -52,6 +61,12 @@ export function validate(
       Object.values(error.constraints ?? {}),
     );
     throw new Error(`Invalid environment variables:\n- ${lines.join('\n- ')}`);
+  }
+  // Chaves iguais dariam à chave cliente o papel de admin.
+  if (validated.ADMIN_API_KEY === validated.CLIENT_API_KEY) {
+    throw new Error(
+      'Invalid environment variables:\n- ADMIN_API_KEY and CLIENT_API_KEY must be different',
+    );
   }
 
   return validated;

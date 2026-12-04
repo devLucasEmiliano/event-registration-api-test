@@ -19,12 +19,14 @@ import {
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
+import { ApiKeyAuth } from '../common/auth/api-key.decorators.js';
 import { ErrorResponseDto } from '../common/dto/error-response.dto.js';
 import { CreateRegistrationDto } from './dto/create-registration.dto.js';
 import { RegistrationResponseDto } from './dto/registration-response.dto.js';
 import { RegistrationsService } from './registrations.service.js';
 
 @ApiTags('Registrations')
+@ApiKeyAuth()
 // Sem prefixo: as rotas ficam em /events/:eventId/registrations e /registrations/:id.
 @Controller()
 export class RegistrationsController {

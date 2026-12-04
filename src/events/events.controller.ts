@@ -15,17 +15,20 @@ import {
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
+import { AdminOnly, ApiKeyAuth } from '../common/auth/api-key.decorators.js';
 import { ErrorResponseDto } from '../common/dto/error-response.dto.js';
 import { CreateEventDto } from './dto/create-event.dto.js';
 import { EventResponseDto } from './dto/event-response.dto.js';
 import { EventsService } from './events.service.js';
 
 @ApiTags('Events')
+@ApiKeyAuth()
 @Controller('events')
 export class EventsController {
   constructor(private readonly eventsService: EventsService) {}
 
   @Post()
+  @AdminOnly()
   @ApiOperation({
     summary: 'Cria um evento',
     description:

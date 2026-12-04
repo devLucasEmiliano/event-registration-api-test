@@ -4,6 +4,8 @@ const validEnv = {
   DATABASE_URL: 'postgres://postgres:postgres@localhost:5432/events',
   GATEWAY_BASE_URL: 'https://www.juntosefaz.com.br/gateway/api/v1',
   GATEWAY_TOKEN: 'test-token',
+  ADMIN_API_KEY: 'a'.repeat(32),
+  CLIENT_API_KEY: 'c'.repeat(32),
 };
 
 describe('validate', () => {
@@ -19,6 +21,18 @@ describe('validate', () => {
     expect(() => validate({ ...validEnv, GATEWAY_TOKEN: '' })).toThrow(
       /GATEWAY_TOKEN/,
     );
+  });
+
+  it('rejects an API key shorter than 32 characters', () => {
+    expect(() => validate({ ...validEnv, CLIENT_API_KEY: 'short' })).toThrow(
+      /CLIENT_API_KEY/,
+    );
+  });
+
+  it('rejects equal admin and client keys', () => {
+    expect(() =>
+      validate({ ...validEnv, CLIENT_API_KEY: validEnv.ADMIN_API_KEY }),
+    ).toThrow(/must be different/);
   });
 
   it('reports the invalid variable without echoing its value', () => {

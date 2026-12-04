@@ -24,7 +24,10 @@ async function bootstrap() {
   );
   app.use(requestLogger);
 
-  SwaggerModule.setup('docs', app, () => createOpenApiDocument(app));
+  // persistAuthorization: a chave colada em Authorize continua lá depois de recarregar a página.
+  SwaggerModule.setup('docs', app, () => createOpenApiDocument(app), {
+    swaggerOptions: { persistAuthorization: true },
+  });
 
   await app.listen(app.get(ConfigService).getOrThrow<number>('PORT'));
 }

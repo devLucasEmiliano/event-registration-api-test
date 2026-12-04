@@ -6,7 +6,8 @@ import { EventsModule } from './events/events.module.js';
 import { PaymentsModule } from './payments/payments.module.js';
 import { RegistrationsModule } from './registrations/registrations.module.js';
 import { validate } from './config/env.validation.js';
-import { APP_FILTER, APP_PIPE } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
+import { ApiKeyGuard } from './common/auth/api-key.guard.js';
 import { HttpErrorFilter } from './common/filters/http-error.filter.js';
 import { validationPipe } from './common/validation.pipe.js';
 
@@ -31,6 +32,9 @@ import { validationPipe } from './common/validation.pipe.js';
   providers: [
     { provide: APP_PIPE, useValue: validationPipe },
     { provide: APP_FILTER, useClass: HttpErrorFilter },
+    // useExisting deixa os testes e2e trocarem o guard com overrideProvider.
+    ApiKeyGuard,
+    { provide: APP_GUARD, useExisting: ApiKeyGuard },
   ],
 })
 export class AppModule {}

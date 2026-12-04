@@ -19,6 +19,7 @@ import {
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
+import { AdminOnly, ApiKeyAuth } from '../common/auth/api-key.decorators.js';
 import { ErrorResponseDto } from '../common/dto/error-response.dto.js';
 import { ListPaymentsQueryDto } from './dto/list-payments-query.dto.js';
 import { PaymentListResponseDto } from './dto/payment-list-response.dto.js';
@@ -41,6 +42,7 @@ const paymentExample = {
 };
 
 @ApiTags('Payments')
+@ApiKeyAuth()
 // Sem prefixo: as rotas ficam em /registrations/:id/payments e /payments/:id.
 @Controller()
 export class PaymentsController {
@@ -235,6 +237,7 @@ export class PaymentsController {
 
   @Post('payments/:id/approve')
   @HttpCode(200)
+  @AdminOnly()
   @ApiOperation({
     summary: 'Aprova um pagamento pendente',
     description:
@@ -336,6 +339,7 @@ export class PaymentsController {
 
   @Post('payments/:id/decline')
   @HttpCode(200)
+  @AdminOnly()
   @ApiOperation({
     summary: 'Recusa um pagamento pendente',
     description:

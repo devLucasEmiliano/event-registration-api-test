@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import { App } from 'supertest/types.js';
 import type { Mock } from 'vitest';
 import { AppModule } from '../../src/app.module.js';
+import { ApiKeyGuard } from '../../src/common/auth/api-key.guard.js';
 import { GatewayClient } from '../../src/gateway/gateway.client.js';
 import { RegistrationExpirationJob } from '../../src/registrations/registration-expiration.job.js';
 
@@ -12,7 +13,12 @@ import { RegistrationExpirationJob } from '../../src/registrations/registration-
 // mockRejectedValueOnce, e o mockReset do vitest.config.e2e.ts devolve o
 // padrão antes de cada teste, porque a implementação padrão é a passada para
 // vi.fn. A tarefa agendada fica de fora, para não rodar no meio de um teste.
-export async function createTestApp(controllers: Type[] = []): Promise<{
+// O guard das chaves de acesso também fica de fora, menos com withAuth: só o
+// auth.e2e-spec.ts testa as chaves, e os outros testes não precisam mandá-las.
+export async function createTestApp(
+  controllers: Type[] = [],
+  { withAuth = false } = {},
+): Promise<{
   app: INestApplication<App>;
   gateway: Record<keyof GatewayClient, Mock>;
 }> {
@@ -31,15 +37,18 @@ export async function createTestApp(controllers: Type[] = []): Promise<{
     expire: vi.fn(() => Promise.resolve()),
   };
 
-  const moduleFixture = await Test.createTestingModule({
+  const builder = Test.createTestingModule({
     imports: [AppModule],
     controllers,
   })
     .overrideProvider(GatewayClient)
     .useValue(gateway)
     .overrideProvider(RegistrationExpirationJob)
-    .useValue({})
-    .compile();
+    .useValue({});
+  if (!withAuth) {
+    builder.overrideProvider(ApiKeyGuard).useValue({ canActivate: () => true });
+  }
+  const moduleFixture = await builder.compile();
 
   const app = moduleFixture.createNestApplication<INestApplication<App>>();
   await app.init();
