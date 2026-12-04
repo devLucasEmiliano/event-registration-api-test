@@ -2,8 +2,6 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { AppController } from './app.controller.js';
-import { AppService } from './app.service.js';
 import { EventsModule } from './events/events.module.js';
 import { PaymentsModule } from './payments/payments.module.js';
 import { RegistrationsModule } from './registrations/registrations.module.js';
@@ -30,9 +28,7 @@ import { validationPipe } from './common/validation.pipe.js';
     RegistrationsModule,
     PaymentsModule,
   ],
-  controllers: [AppController],
   providers: [
-    AppService,
     { provide: APP_PIPE, useValue: validationPipe },
     { provide: APP_FILTER, useClass: HttpErrorFilter },
   ],
