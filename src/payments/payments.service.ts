@@ -131,6 +131,24 @@ export class PaymentsService {
     });
   }
 
+  // Como em approve, se o gateway falhar nada é gravado. A inscrição não muda:
+  // segue pendente e aceita nova tentativa enquanto a reserva estiver no prazo.
+  async decline(id: string): Promise<Payment> {
+    const { registrationId } = await this.findOne(id);
+    return this.dataSource.transaction(async (manager) => {
+      await this.lockRegistration(manager, registrationId);
+      // Relido com a trava: o pagamento lido acima pode já ter mudado.
+      const payment = await manager.findOneByOrFail(Payment, { id });
+
+      payment.decline();
+      // Sem ID, a cobrança ainda não existe no gateway: não há o que recusar lá.
+      if (payment.gatewayPaymentId !== null) {
+        await this.gateway.decline(payment.gatewayPaymentId);
+      }
+      return manager.save(payment);
+    });
+  }
+
   // Toda operação sobre um pagamento começa por esta trava, que dura até o fim
   // da transação. Assim duas operações na mesma inscrição nunca se cruzam, e
   // quem relê o pagamento depois dela não desfaz a gravação de outra.

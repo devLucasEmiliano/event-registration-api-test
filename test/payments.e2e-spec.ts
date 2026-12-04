@@ -79,6 +79,10 @@ describe('Payments (e2e)', () => {
     return request(app.getHttpServer()).post(`/payments/${paymentId}/approve`);
   }
 
+  function decline(paymentId: string) {
+    return request(app.getHttpServer()).post(`/payments/${paymentId}/decline`);
+  }
+
   beforeAll(async () => {
     ({ app, gateway } = await createTestApp());
     events = app.get(getRepositoryToken(Event));
@@ -564,6 +568,90 @@ describe('Payments (e2e)', () => {
         })
         .expect(409);
       expect(response.body.code).toBe('REGISTRATION_ALREADY_EXISTS');
+    });
+  });
+
+  describe('POST /payments/:id/decline', () => {
+    it('declines the payment and keeps the registration pending', async () => {
+      const { registration, payment } = await createPayment();
+
+      const response = await decline(payment.id).expect(200);
+
+      expect(response.body).toEqual({ ...payment, status: 'declined' });
+      expect(gateway.decline).toHaveBeenCalledExactlyOnceWith(
+        payment.gatewayPaymentId,
+      );
+      expect(
+        await registrations.findOneByOrFail({ id: registration.id }),
+      ).toMatchObject({ status: 'pending', confirmedAt: null });
+    });
+
+    it('accepts a new payment after a decline', async () => {
+      const { registration, payment } = await createPayment();
+      await decline(payment.id).expect(200);
+
+      await pay(registration.id).expect(201);
+    });
+
+    it('answers 409 PAYMENT_NOT_PENDING when declining an approved payment', async () => {
+      const { payment } = await createPayment();
+      await approve(payment.id).expect(200);
+
+      const response = await decline(payment.id).expect(409);
+
+      expect(response.body).toEqual({
+        statusCode: 409,
+        code: 'PAYMENT_NOT_PENDING',
+        message: 'O pagamento não está pendente.',
+        details: [],
+      });
+      expect(gateway.decline).not.toHaveBeenCalled();
+      expect(await payments.findOneByOrFail({ id: payment.id })).toMatchObject({
+        status: 'approved',
+      });
+    });
+
+    it('declines a payment without gateway id without calling the gateway', async () => {
+      const registration = await createRegistration();
+      const payment = await insertPaymentWithoutGatewayId(registration.id);
+
+      await decline(payment.id).expect(200);
+
+      expect(gateway.decline).not.toHaveBeenCalled();
+      expect(await payments.findOneByOrFail({ id: payment.id })).toMatchObject({
+        status: 'declined',
+      });
+    });
+
+    it('lets only one of approve and decline win when sent together', async () => {
+      const { registration, payment } = await createPayment();
+      // Abre as conexões antes, pelo mesmo motivo do teste de cinco pedidos
+      // simultâneos na criação.
+      await Promise.all(
+        [1, 2, 3, 4].map(() => app.get(DataSource).query('SELECT 1')),
+      );
+
+      const responses = await Promise.all([
+        approve(payment.id),
+        decline(payment.id),
+      ]);
+
+      const statuses = responses.map((r) => r.status).sort((a, b) => a - b);
+      expect(statuses).toEqual([200, 409]);
+      const winner = responses.find((r) => r.status === 200)!;
+      const loser = responses.find((r) => r.status === 409)!;
+      expect(loser.body.code).toBe('PAYMENT_NOT_PENDING');
+      // Só o vencedor chamou o gateway, e o que ficou gravado é o resultado dele.
+      expect(
+        gateway.approve.mock.calls.length + gateway.decline.mock.calls.length,
+      ).toBe(1);
+      const stored = await payments.findOneByOrFail({ id: payment.id });
+      expect(stored.status).toBe(winner.body.status);
+      expect(
+        await registrations.findOneByOrFail({ id: registration.id }),
+      ).toMatchObject({
+        status: stored.status === 'approved' ? 'confirmed' : 'pending',
+      });
     });
   });
 });

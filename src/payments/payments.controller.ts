@@ -284,4 +284,77 @@ export class PaymentsController {
       await this.paymentsService.approve(id),
     );
   }
+
+  @Post('payments/:id/decline')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Recusa um pagamento pendente',
+    description:
+      'Faz o papel da notificação de pagamento recusado que um gateway real enviaria, porque no staging não há pagador nem webhook. A requisição não tem corpo. A API chama a recusa no gateway Juntos Se Faz e, se ele responder com sucesso, grava o pagamento como `declined`. Um pagamento que ainda não foi registrado no gateway é recusado só na API, sem chamar o gateway. A inscrição segue `pending` e aceita um novo pagamento enquanto a reserva estiver no prazo. Se o gateway falhar ou não responder a tempo, nada muda.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'ID do pagamento.' })
+  @ApiOkResponse({
+    description: 'Pagamento recusado. A inscrição segue pendente.',
+    type: PaymentResponseDto,
+    example: { ...paymentExample, status: 'declined' },
+  })
+  @ApiBadRequestResponse({
+    description: 'O ID informado não é um UUID.',
+    type: ErrorResponseDto,
+    example: {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Validation failed (uuid is expected)',
+      details: [],
+    },
+  })
+  @ApiNotFoundResponse({
+    description: 'Não existe pagamento com esse ID.',
+    type: ErrorResponseDto,
+    example: {
+      statusCode: 404,
+      code: 'PAYMENT_NOT_FOUND',
+      message: 'Pagamento não encontrado.',
+      details: [],
+    },
+  })
+  @ApiConflictResponse({
+    description: 'O pagamento não está pendente.',
+    type: ErrorResponseDto,
+    example: {
+      statusCode: 409,
+      code: 'PAYMENT_NOT_PENDING',
+      message: 'O pagamento não está pendente.',
+      details: [],
+    },
+  })
+  @ApiBadGatewayResponse({
+    description:
+      'O gateway recusou a chamada ou respondeu com erro. Nada é gravado.',
+    type: ErrorResponseDto,
+    example: {
+      statusCode: 502,
+      code: 'GATEWAY_ERROR',
+      message: 'Falha na comunicação com o gateway de pagamento.',
+      details: [],
+    },
+  })
+  @ApiGatewayTimeoutResponse({
+    description:
+      'O gateway não respondeu dentro de `GATEWAY_TIMEOUT_MS`. Nada é gravado.',
+    type: ErrorResponseDto,
+    example: {
+      statusCode: 504,
+      code: 'GATEWAY_TIMEOUT',
+      message: 'O gateway de pagamento não respondeu a tempo.',
+      details: [],
+    },
+  })
+  async decline(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<PaymentResponseDto> {
+    return PaymentResponseDto.fromEntity(
+      await this.paymentsService.decline(id),
+    );
+  }
 }
