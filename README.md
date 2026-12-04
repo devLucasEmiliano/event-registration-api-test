@@ -1,12 +1,8 @@
 # API de inscrição em eventos
 
-API HTTP para inscrição paga em eventos como workshops, cursos e encontros. O participante se inscreve, paga por Pix e garante a vaga.
+API HTTP para inscrição paga em eventos como workshops, cursos e encontros. O participante se inscreve, a vaga fica reservada por um prazo e a inscrição é confirmada quando o pagamento Pix é aprovado.
 
-O objetivo é criar e consultar pagamentos integrados ao gateway Juntos Se Faz, em ambiente de testes. Cada pagamento corresponde a uma transação no gateway. O projeto é a minha entrega do desafio técnico para a vaga de Desenvolvedor Back-end Júnior.
-
-## Estado atual
-
-Os dez endpoints da API funcionam. Os de eventos (`POST /events`, `GET /events` e `GET /events/:id`) criam e consultam eventos, e as respostas trazem `availableSeats`, as vagas livres no momento: a lotação menos as inscrições confirmadas e as pendentes com a reserva dentro do prazo. Os de inscrições (`POST /events/:eventId/registrations`, `GET /registrations/:id` e `POST /registrations/:id/cancel`) reservam a vaga, consultam a inscrição com os pagamentos dela e cancelam a inscrição. Os de pagamentos (`POST /registrations/:id/payments`, `GET /payments/:id`, `POST /payments/:id/approve` e `POST /payments/:id/decline`) criam a cobrança Pix no staging do Juntos Se Faz, consultam o pagamento e o aprovam ou recusam no gateway. Pagamento aprovado confirma a inscrição. Pagamento recusado deixa a inscrição pendente, e ela aceita uma nova tentativa enquanto a reserva estiver no prazo. Cancelar uma inscrição pendente cancela o pagamento pendente, se houver, e cancelar uma confirmada, até 24 horas antes do evento, reembolsa o pagamento aprovado. Uma tarefa agendada roda a cada minuto: marca como `expired` as inscrições pendentes com o prazo vencido e expira no gateway os pagamentos pendentes delas. Se o gateway não responde dentro de `GATEWAY_TIMEOUT_MS`, a API devolve `GATEWAY_TIMEOUT` (504), e qualquer outra falha do gateway vira `GATEWAY_ERROR` (502). Quando a falha acontece na criação, o pagamento fica gravado como `failed`. A validação de entrada e o formato único de erro (`statusCode`, `code`, `message` e `details`) valem para toda a API, e o Swagger UI fica em `/docs`. As tabelas `events`, `registrations` e `payments` são criadas por migrations.
+Os pagamentos são criados no gateway Juntos Se Faz, em ambiente de testes (staging). Cada pagamento da API corresponde a uma transação no gateway. O projeto é a minha entrega do desafio técnico para a vaga de Desenvolvedor Back-end Júnior. Ele roda localmente e não tem versão hospedada.
 
 ## Tecnologias
 
@@ -15,7 +11,9 @@ Os dez endpoints da API funcionam. Os de eventos (`POST /events`, `GET /events` 
 - Bun como gerenciador de pacotes
 - PostgreSQL 18, executado localmente via Docker Compose
 - TypeORM 1.1, com o esquema do banco criado por migrations
-- Vitest para os testes
+- `class-validator` para validar a entrada
+- `@nestjs/swagger` para o Swagger UI e `@nestjs/schedule` para a tarefa que expira reservas
+- Vitest e Supertest para os testes
 - oxlint e Prettier para lint e formatação
 
 ## Como executar
@@ -41,28 +39,14 @@ Aplique as migrations e inicie a API:
 
 ```bash
 bun run typeorm migration:run -d src/database/data-source.ts
-bun run start:dev
+bun run start
 ```
 
-A API sobe em `http://localhost:3000`. Para usar outra porta, altere `PORT` no `.env`. Ela precisa do banco no ar: com o PostgreSQL parado, tenta conectar dez vezes, por cerca de 30 segundos, e encerra com erro.
+A API sobe em `http://localhost:3000`. Ela precisa do banco no ar: com o PostgreSQL parado, tenta conectar dez vezes, por cerca de 30 segundos, e encerra com erro.
 
-### Migrations
+### Variáveis de ambiente
 
-O TypeORM não altera tabelas sozinho (`synchronize: false`). O esquema muda só por migrations, que ficam em `src/database/migrations` e rodam pela CLI do TypeORM:
-
-```bash
-# aplica as migrations pendentes
-bun run typeorm migration:run -d src/database/data-source.ts
-
-# desfaz a última migration aplicada
-bun run typeorm migration:revert -d src/database/data-source.ts
-```
-
-A primeira migration cria a tabela `events`. Rode `migration:run` depois de subir o banco e antes de iniciar a API.
-
-## Variáveis de ambiente
-
-A API lê as variáveis do arquivo `.env` e confere todas na subida. Se uma obrigatória faltar ou tiver valor inválido, a aplicação para com uma mensagem que cita o nome da variável.
+A API lê as variáveis do arquivo `.env` e confere todas na subida. Se uma obrigatória faltar ou tiver valor inválido, a aplicação para com uma mensagem que cita o nome da variável. Uma variável definida no próprio comando vale mais que a do `.env`, e os passos 7 e 8 do roteiro de teste manual usam isso.
 
 | Variável | Obrigatória | Padrão | Uso |
 |---|---|---|---|
@@ -81,15 +65,67 @@ node --env-file=.env -e "fetch(process.env.GATEWAY_BASE_URL + '/health', { heade
 
 A resposta esperada é `200 {"status":"ok","environment":"staging","simulated":true}`. Um `401` com `invalid_token` indica token errado.
 
+### Migrations
+
+O TypeORM não altera tabelas sozinho (`synchronize: false`). O esquema muda só por migrations escritas em SQL, uma por tabela (`events`, `registrations` e `payments`). Elas ficam em `src/database/migrations` e rodam pela CLI do TypeORM:
+
+```bash
+# aplica as migrations pendentes
+bun run typeorm migration:run -d src/database/data-source.ts
+
+# desfaz a última migration aplicada
+bun run typeorm migration:revert -d src/database/data-source.ts
+```
+
 ## Como testar
 
 ### Pelo Swagger UI
 
-Com a API no ar, o Swagger UI fica em `http://localhost:3000/docs` e o documento OpenAPI em `http://localhost:3000/docs-json`. Para chamar um endpoint pela tela, abra o endpoint, clique em "Try it out" e depois em "Execute".
+Com a API no ar, o Swagger UI fica em `http://localhost:3000/docs` e o documento OpenAPI em `http://localhost:3000/docs-json`. Para chamar um endpoint, abra-o, clique em "Try it out" e depois em "Execute". Valores de dinheiro vão em centavos (`15000` é R$ 150,00) e datas em ISO 8601.
+
+### Roteiro de teste manual
+
+Este roteiro passa pelo fluxo inteiro no Swagger UI, com chamadas reais ao staging do gateway.
+
+1. Em `POST /events`, crie um evento com uma vaga e início daqui a mais de 24 horas, porque o passo 6 cancela uma inscrição confirmada, o que só é permitido até 24 horas antes do evento:
+
+   ```json
+   {
+     "name": "Workshop de NestJS",
+     "startsAt": "2027-01-15T19:00:00Z",
+     "capacity": 1,
+     "priceCents": 15000
+   }
+   ```
+
+   Resultado esperado: 201, com `availableSeats` igual a 1. Guarde o `id` do evento.
+
+2. Em `POST /events/{eventId}/registrations`, inscreva um participante:
+
+   ```json
+   {
+     "participantName": "Ana Souza",
+     "participantEmail": "ana@example.com"
+   }
+   ```
+
+   Resultado esperado: 201, com `status` igual a `pending` e `expiresAt` 30 minutos à frente. Guarde o `id` da inscrição. Em `GET /events/{id}`, `availableSeats` agora é 0.
+
+3. Repita a inscrição com outro e-mail, como `bruno@example.com`. Resultado esperado: 409 `EVENT_SOLD_OUT`. Com `ana@example.com` de novo, a resposta é 409 `REGISTRATION_ALREADY_EXISTS`.
+
+4. Em `POST /registrations/{id}/payments`, que não tem corpo, crie um pagamento para a inscrição. Resultado esperado: 201, com `status` igual a `pending`, `amountCents` igual a 15000, `gatewayPaymentId` começando com `payments_` e `pixCode` começando com `SIMULATED_PIX_NOT_PAYABLE_`. Recuse esse pagamento em `POST /payments/{id}/decline`: a resposta é 200, com `status` igual a `declined`, e em `GET /registrations/{id}` a inscrição segue `pending`.
+
+5. Crie outro pagamento para a mesma inscrição e aprove-o em `POST /payments/{id}/approve`. Resultado esperado: 200, com `status` igual a `approved` e `paidAt` preenchido. Em `GET /registrations/{id}`, a inscrição está `confirmed` e lista os dois pagamentos.
+
+6. Cancele a inscrição em `POST /registrations/{id}/cancel`. Resultado esperado: 200, com a inscrição `cancelled` e o pagamento aprovado agora `refunded`. Em `GET /events/{id}`, `availableSeats` volta a 1.
+
+7. Pare a API e suba de novo com reserva de 1 minuto: `RESERVATION_TTL_MINUTES=1 bun run start`. Inscreva alguém no mesmo evento e crie um pagamento. Resultado esperado: assim que passa o `expiresAt`, `GET /events/{id}` mostra `availableSeats` igual a 1. Até um minuto depois, a tarefa agendada grava a inscrição e o pagamento como `expired`, e o log da API mostra `expire: HTTP 200`.
+
+8. Pare a API e suba com um token inválido: `GATEWAY_TOKEN=invalido bun run start`. Inscreva alguém no evento e peça um pagamento. Resultado esperado: 502 `GATEWAY_ERROR`. Em `GET /registrations/{id}`, o pagamento aparece como `failed`, com `failureReason` igual a `GATEWAY_ERROR`. Depois, pare a API e suba com `bun run start` para voltar ao token do `.env`.
+
+Os comandos dos passos 7 e 8 usam a sintaxe do bash. Outra forma é mudar o valor no `.env`, reiniciar a API e desfazer a mudança no fim.
 
 ### Testes automatizados
-
-Os testes e2e sobem a aplicação inteira, então precisam do banco no ar (`docker compose up -d`) e das migrations aplicadas. Os unitários não usam o banco.
 
 ```bash
 # testes unitários
@@ -99,9 +135,403 @@ bun run test
 bun run test:e2e
 ```
 
+Os testes unitários não usam banco nem rede. Eles cobrem a validação das variáveis de ambiente, as transições de estado das entidades `Registration` e `Payment` (as 42 combinações de estado e transição do pagamento) e o cliente do gateway, com o `fetch` trocado por um falso.
+
+Os testes e2e sobem a aplicação inteira com o banco local e trocam o cliente do gateway por um falso, então nenhuma chamada vai ao staging. Eles precisam do banco no ar, das migrations aplicadas e do `.env` preenchido, porque a validação das variáveis roda na subida. Cada arquivo apaga no fim o que criou. Os e2e cobrem todos os endpoints com os erros de cada um, as falhas do gateway, a expiração de reservas, o documento OpenAPI e quatro casos de concorrência: cinco inscrições simultâneas para a última vaga, cinco pedidos de pagamento simultâneos para a mesma inscrição, aprovação e recusa ao mesmo tempo e cancelamento e aprovação ao mesmo tempo.
+
+Não rode os e2e com a API no ar. A tarefa de expiração da API usa o mesmo banco e pode mudar linhas que os testes criaram.
+
+## Regras de negócio
+
+O domínio tem três entidades:
+
+- `Event` (evento): nome, data e hora de início, lotação e preço em centavos.
+- `Registration` (inscrição): pertence a um evento e guarda nome e e-mail do participante, o preço do evento no momento da inscrição e o prazo da reserva (`expiresAt`). Não existe tabela de participantes.
+- `Payment` (pagamento): pertence a uma inscrição. Uma inscrição pode ter vários pagamentos, um por tentativa.
+
+Regras:
+
+1. A vaga é reservada quando a inscrição é criada. Ocupam vaga as inscrições `confirmed` e as `pending` dentro do prazo. Sem vaga, a inscrição é recusada.
+2. A reserva vale por `RESERVATION_TTL_MINUTES` (padrão: 30 minutos). Vencido o prazo, a vaga é liberada na hora, e uma tarefa agendada, que roda a cada minuto, grava a inscrição e o pagamento pendente dela como `expired`.
+3. Pagamento aprovado confirma a inscrição.
+4. Pagamento recusado ou com falha deixa a inscrição pendente, e ela aceita um novo pagamento enquanto a reserva estiver no prazo.
+5. Cada inscrição tem no máximo um pagamento pendente por vez. Inscrição que não está pendente não aceita pagamento.
+6. Cancelar uma inscrição pendente cancela o pagamento pendente, se houver, e libera a vaga.
+7. Uma inscrição confirmada só pode ser cancelada até 24 horas antes do início do evento, com reembolso integral e liberação da vaga.
+8. Um e-mail só pode ter uma inscrição ativa (`confirmed`, ou `pending` dentro do prazo) por evento. O e-mail é gravado em minúsculas.
+9. O pagamento cobra o preço gravado na inscrição.
+10. Evento que já começou não aceita inscrição nem criação de pagamento. A aprovação confere só o prazo da reserva, então uma inscrição feita pouco antes do início ainda pode ser confirmada depois que o evento começa.
+11. A única forma de pagamento é Pix.
+
+A entrada é validada na borda da API. No evento, o nome é obrigatório, a lotação é um inteiro maior ou igual a 1, o preço é um inteiro maior que zero e o início precisa estar no futuro. Na inscrição, o nome é obrigatório e o e-mail precisa ser válido. Campos que o endpoint não declara são recusados com 400.
+
+Ficam fora do projeto: eventos gratuitos, edição e exclusão de eventos, lista de espera, lotes, cupons, reembolso parcial, transferência de inscrição, check-in e envio de e-mails.
+
+## Endpoints
+
+| Método | Rota | O que faz | Sucesso | Erros |
+|---|---|---|---|---|
+| POST | `/events` | Cria um evento | 201 | 400 |
+| GET | `/events` | Lista os eventos, do início mais próximo ao mais distante | 200 | |
+| GET | `/events/{id}` | Consulta um evento | 200 | 400, 404 |
+| POST | `/events/{eventId}/registrations` | Cria a inscrição e reserva a vaga | 201 | 400, 404, 409 |
+| GET | `/registrations/{id}` | Consulta a inscrição com os pagamentos dela | 200 | 400, 404 |
+| POST | `/registrations/{id}/cancel` | Cancela a inscrição, com reembolso se estiver confirmada | 200 | 400, 404, 409, 502, 504 |
+| POST | `/registrations/{id}/payments` | Cria um pagamento Pix para a inscrição | 201 | 400, 404, 409, 502, 504 |
+| GET | `/payments/{id}` | Consulta um pagamento | 200 | 400, 404 |
+| POST | `/payments/{id}/approve` | Aprova o pagamento no gateway e confirma a inscrição | 200 | 400, 404, 409, 502, 504 |
+| POST | `/payments/{id}/decline` | Recusa o pagamento no gateway | 200 | 400, 404, 409, 502, 504 |
+
+As respostas de evento trazem `availableSeats`, as vagas livres no momento. Toda rota com ID devolve 400 quando o valor não é um UUID. As rotas `POST` de pagamento e de cancelamento não têm corpo. O JSON usa `camelCase`, dinheiro em centavos inteiros e datas em ISO 8601.
+
+## Arquitetura
+
+O código é dividido em módulos por domínio: `events`, `registrations`, `payments` e `gateway`. Cada um tem controller, service e acesso a dados, menos o `gateway`, que é só o cliente HTTP do Juntos Se Faz.
+
+```mermaid
+flowchart LR
+    client["Cliente HTTP ou Swagger UI"]
+
+    subgraph api["API NestJS"]
+        registrations["RegistrationsModule"]
+        payments["PaymentsModule"]
+        events["EventsModule"]
+        gateway["GatewayModule"]
+    end
+
+    db[("PostgreSQL")]
+    jsf["Juntos Se Faz staging"]
+
+    client -->|HTTP JSON| api
+    registrations --> events
+    registrations --> payments
+    payments --> gateway
+    events -->|TypeORM| db
+    registrations -->|TypeORM| db
+    payments -->|TypeORM| db
+    gateway -->|HTTPS com token Bearer| jsf
+```
+
+| Módulo | Responsabilidade | Depende de |
+|---|---|---|
+| `events` | Criar e consultar eventos e calcular as vagas disponíveis | nenhum módulo |
+| `registrations` | Reservar vaga, consultar, cancelar e expirar inscrições | `events` e `payments` |
+| `payments` | Criar, consultar, aprovar, recusar, cancelar, reembolsar e expirar pagamentos | `gateway` |
+| `gateway` | Chamar o Juntos Se Faz com timeout e traduzir as falhas em erros da API | nenhum módulo |
+
+As dependências têm uma direção só: `registrations` usa `events` e `payments`, e `payments` usa `gateway`. Quando `events` precisa contar inscrições, ou `payments` precisa ler a inscrição e o evento, o módulo registra o repositório da entidade com `TypeOrmModule.forFeature`, sem importar o outro módulo. Assim não há dependência circular nem `forwardRef`. Só o módulo `gateway` faz chamadas HTTP externas.
+
+Dentro de cada módulo:
+
+| Camada | Faz | Não faz |
+|---|---|---|
+| Controller | Rotas, DTOs e anotações do Swagger | Regra de negócio |
+| Service | Regras de negócio, transações e chamadas ao gateway | Detalhes de HTTP |
+| Entity | Dados e transições de estado (`registration.confirm()`, `payment.approve()` etc.) | Acesso ao banco ou a outros módulos |
+| DTO | Validação da entrada e formato da saída | Lógica |
+
+As respostas sempre passam por um DTO de saída, que escolhe campo a campo o que sai. As transições de estado ficam nas entidades, então cada regra de transição existe em um lugar só e tem teste unitário sem banco.
+
+```
+src/
+├── main.ts                 # sobe a API e serve o Swagger UI em /docs
+├── openapi.ts              # monta o documento OpenAPI
+├── app.module.ts           # módulo raiz: configuração, banco, agendador, pipe e filtro globais
+├── config/                 # validação das variáveis de ambiente
+├── common/                 # DomainError, filtro global de erros, ValidationPipe e DTO de erro
+├── database/               # data source da CLI e migrations
+├── events/                 # controller, service, entidade e DTOs
+├── registrations/          # controller, service, entidade, DTOs e tarefa de expiração
+├── payments/               # controller, service, entidade e DTOs
+└── gateway/                # cliente HTTP do Juntos Se Faz e seus erros
+test/                       # testes e2e
+```
+
+Os testes unitários ficam ao lado do código, em arquivos `*.spec.ts`.
+
+### Modelo de dados
+
+```mermaid
+erDiagram
+    events ||--o{ registrations : "recebe"
+    registrations ||--o{ payments : "tem tentativas"
+
+    events {
+        uuid id PK
+        varchar name
+        timestamptz starts_at
+        int capacity
+        int price_cents
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    registrations {
+        uuid id PK
+        uuid event_id FK
+        varchar participant_name
+        varchar participant_email
+        int price_cents
+        varchar status
+        timestamptz expires_at
+        timestamptz confirmed_at
+        timestamptz cancelled_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    payments {
+        uuid id PK
+        uuid registration_id FK
+        int amount_cents
+        varchar method
+        varchar status
+        varchar gateway_payment_id
+        text pix_code
+        varchar failure_reason
+        timestamptz paid_at
+        timestamptz refunded_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+```
+
+- As chaves são UUID, para não expor IDs sequenciais na API.
+- Dinheiro é inteiro em centavos (`price_cents`, `amount_cents`).
+- Datas são `timestamptz`, e a API recebe e devolve ISO 8601.
+- Os estados ficam em colunas de texto com restrição `CHECK` listando os valores válidos. Lotação, preço e valor também têm `CHECK`.
+- `registrations.price_cents` é uma cópia do preço do evento no momento da inscrição.
+- Há índices em `registrations (event_id, status)`, `payments (registration_id)` e `payments (status)`. Um índice único parcial em `payments (registration_id) WHERE status = 'pending'` garante no banco a regra de um pagamento pendente por inscrição.
+- As chaves estrangeiras usam `ON DELETE RESTRICT`. A API não apaga nada: os registros mudam de estado.
+
+### Máquinas de estado
+
+Inscrição (`Registration`):
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: inscrição criada, vaga reservada
+    pending --> confirmed: pagamento aprovado
+    pending --> expired: prazo da reserva venceu
+    pending --> cancelled: participante desistiu
+    confirmed --> cancelled: cancelada com reembolso até 24h antes
+    expired --> [*]
+    cancelled --> [*]
+```
+
+Pagamento (`Payment`):
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: pagamento criado
+    pending --> approved: aprovado no gateway
+    pending --> declined: recusado no gateway
+    pending --> failed: falha na criação no gateway
+    pending --> cancelled: inscrição cancelada
+    pending --> expired: reserva vencida
+    approved --> refunded: inscrição confirmada foi cancelada
+    declined --> [*]
+    failed --> [*]
+    cancelled --> [*]
+    expired --> [*]
+    refunded --> [*]
+```
+
+Cada transição é um método da entidade. Uma transição fora desses diagramas lança um `DomainError` e vira HTTP 409, sem alterar dados.
+
+### Expiração de reservas
+
+A contagem de vagas ocupadas só considera inscrições `confirmed` e inscrições `pending` com `expires_at` no futuro. Uma reserva vencida libera a vaga na hora, antes mesmo de o status mudar. Criar, aprovar e recusar pagamento conferem o prazo e devolvem 409 `RESERVATION_EXPIRED` se ele venceu.
+
+O status muda por uma tarefa agendada com `@nestjs/schedule`, que roda a cada minuto. Ela marca como `expired` as inscrições pendentes vencidas e depois expira no gateway os pagamentos pendentes delas. Cada inscrição e cada pagamento têm a própria transação. Se a chamada de expiração ao gateway falhar, a inscrição expira mesmo assim e o pagamento continua pendente até a execução seguinte tentar de novo.
+
+### Concorrência
+
+- A criação de inscrição trava a linha do evento (`SELECT ... FOR UPDATE`) antes de contar as vagas e conferir o e-mail. Inscrições do mesmo evento esperam a vez, e duas pessoas nunca ficam com a última vaga.
+- Toda operação sobre pagamento e o cancelamento de inscrição começam travando a linha da inscrição. Aprovar e cancelar a mesma inscrição ao mesmo tempo, por exemplo, nunca se cruzam.
+- Em aprovar, recusar, cancelar e reembolsar, a chamada ao gateway acontece dentro da transação, com a trava aberta. Se o gateway falhar, a transação é desfeita e nada muda. A trava fica presa durante a chamada HTTP, e o timeout do gateway limita esse tempo.
+- A criação de pagamento é a exceção e tem três etapas. Uma transação trava a inscrição, valida e grava o pagamento `pending`. A chamada ao gateway acontece fora da transação. Por fim, outra transação grava o resultado: o ID e o código Pix do gateway, ou `failed` em caso de falha. Assim a tentativa com falha fica registrada. A resposta mostra o pagamento como ficou gravado, porque um cancelamento ou uma expiração pode tê-lo encerrado durante a chamada.
+
+## Gateway e fluxo de pagamento
+
+O gateway escolhido é o [Juntos Se Faz](https://www.juntosefaz.com.br/gateway/docs), no ambiente de staging. A URL base é `https://www.juntosefaz.com.br/gateway/api/v1`, a autenticação usa o cabeçalho `Authorization: Bearer` com o token e o limite é de 120 requisições por minuto por IP.
+
+O staging é um simulador. Ele não grava nada: consultar um pagamento devolve o `id` enviado, sempre com status `pending`. Qualquer ID é aceito, nenhuma transição é validada e o `pix_code` devolvido não pode ser pago. Ele também não envia webhooks.
+
+Isso definiu três decisões da integração:
+
+- O banco da API é a fonte da verdade. As consultas (`GET`) leem do PostgreSQL e nunca chamam o gateway, que responderia `pending` para tudo.
+- A validação é da API. Como o gateway aceita qualquer transição, o estado, o prazo e o valor são conferidos antes de cada chamada.
+- Os endpoints `approve` e `decline` fazem o papel da notificação que um gateway real mandaria quando o pagamento é aprovado ou recusado. No staging não há pagador nem webhook, então a API não tem receptor de webhooks.
+
+Na criação, a API manda ao gateway o valor convertido de centavos para reais, `currency: BRL`, `method: pix` e o ID do pagamento da API como `reference`. A resposta do gateway também é conferida: a criação precisa trazer `id`, `pix_code` e status `pending`, e cada ação precisa trazer o status correspondente (`approved` para `approve`, por exemplo).
+
+| Operação na API | Chamada ao gateway | Resultado gravado após sucesso |
+|---|---|---|
+| Criar pagamento | `POST /payments` | Pagamento `pending`, com `gatewayPaymentId` e `pixCode` |
+| Aprovar pagamento | `POST /payments/{gid}/approve` | Pagamento `approved` e inscrição `confirmed` |
+| Recusar pagamento | `POST /payments/{gid}/decline` | Pagamento `declined`; a inscrição segue `pending` |
+| Cancelar inscrição pendente | `POST /payments/{gid}/cancel`, se houver pagamento pendente | Pagamento `cancelled` e inscrição `cancelled` |
+| Cancelar inscrição confirmada | `POST /payments/{gid}/refund` | Pagamento `refunded` e inscrição `cancelled` |
+| Expirar reserva (tarefa agendada) | `POST /payments/{gid}/expire`, se houver pagamento pendente | Pagamento `expired`; a inscrição já foi gravada como `expired` |
+
+`{gid}` é o `gatewayPaymentId`. Um pagamento fica pendente sem `gatewayPaymentId` enquanto a criação espera o gateway, e assim continua se o processo cair nesse meio-tempo. Para a API, essa cobrança não existe no gateway: recusar, cancelar e expirar mudam só o estado local, e aprovar devolve 409 `PAYMENT_NOT_PENDING`.
+
+### Falhas do gateway
+
+| Situação | Resposta da API |
+|---|---|
+| O gateway não respondeu dentro de `GATEWAY_TIMEOUT_MS` | 504 `GATEWAY_TIMEOUT` |
+| Erro de rede, status HTTP de erro (como 401, 429 ou 503), corpo que não é JSON ou resposta fora do esperado | 502 `GATEWAY_ERROR` |
+
+O que fica gravado depende da operação:
+
+- Na criação, o pagamento passa a `failed`, com o código do erro em `failureReason`. A inscrição segue `pending` e aceita um novo pagamento.
+- Em aprovar, recusar, cancelar e reembolsar, a transação é desfeita e nada muda.
+- Na expiração, a inscrição expira e o pagamento fica pendente até a próxima execução da tarefa.
+
+A resposta ao cliente nunca repassa o corpo de erro do gateway nem o token. O log registra a operação e o status HTTP, como `create: HTTP 201`, sem o token e sem o corpo da resposta.
+
+### Fluxo principal: inscrição, pagamento e aprovação
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Cliente
+    participant R as Registrations
+    participant P as Payments
+    participant G as GatewayClient
+    participant J as Juntos Se Faz
+    participant DB as PostgreSQL
+
+    C->>R: POST /events/{eventId}/registrations
+    R->>DB: trava o evento, confere início, e-mail e vagas
+    R->>DB: insere inscrição pending com expires_at
+    R-->>C: 201 inscrição pending
+
+    C->>P: POST /registrations/{id}/payments
+    P->>DB: trava a inscrição, valida e insere pagamento pending
+    Note over P,DB: a transação termina antes da chamada ao gateway
+    P->>G: createPixPayment
+    G->>J: POST /payments
+    alt gateway respondeu como esperado
+        J-->>G: 201 com id e pix_code
+        G-->>P: id e pixCode
+        P->>DB: trava a inscrição e grava gateway_payment_id e pix_code
+        P-->>C: 201 pagamento como está gravado
+    else tempo esgotado ou erro
+        G-->>P: GatewayError
+        P->>DB: grava failed, se o pagamento ainda estiver pending
+        P-->>C: 502 ou 504
+    end
+
+    C->>P: POST /payments/{id}/approve
+    P->>DB: trava a inscrição e relê o pagamento
+    P->>P: confere pagamento pending, ID do gateway e reserva no prazo
+    P->>G: approve
+    G->>J: POST /payments/{gid}/approve
+    J-->>G: 200 approved
+    G-->>P: sucesso
+    P->>DB: pagamento approved e inscrição confirmed
+    P-->>C: 200 pagamento approved
+```
+
+### Fluxo de cancelamento
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Cliente
+    participant R as Registrations
+    participant P as Payments
+    participant G as GatewayClient
+    participant J as Juntos Se Faz
+    participant DB as PostgreSQL
+
+    C->>R: POST /registrations/{id}/cancel
+    R->>DB: trava a inscrição e carrega o evento
+    alt inscrição pending
+        R->>P: cancelPending
+        opt existe pagamento pending
+            P->>G: cancel, se o pagamento tem ID do gateway
+            G->>J: POST /payments/{gid}/cancel
+            J-->>G: 200 cancelled
+            P->>DB: pagamento cancelled
+        end
+        R->>DB: inscrição cancelled
+        R-->>C: 200 inscrição cancelled
+    else confirmed e faltam 24 horas ou mais
+        R->>P: refundApproved
+        P->>G: refund
+        G->>J: POST /payments/{gid}/refund
+        J-->>G: 200 refunded
+        P->>DB: pagamento refunded
+        R->>DB: inscrição cancelled
+        R-->>C: 200 inscrição cancelled
+    else confirmed e faltam menos de 24 horas
+        R-->>C: 409 CANCELLATION_DEADLINE_PASSED
+    else expired ou cancelled
+        R-->>C: 409 REGISTRATION_NOT_PENDING
+    end
+```
+
+## Formato de erro
+
+Toda resposta de erro tem o mesmo formato, produzido por um filtro global:
+
+```json
+{
+  "statusCode": 409,
+  "code": "EVENT_SOLD_OUT",
+  "message": "Não há vagas disponíveis para este evento.",
+  "details": []
+}
+```
+
+Os erros de negócio são um `DomainError` com um código. A tabela de código para status HTTP fica em `src/common/errors/domain.error.ts`, e as entidades não conhecem HTTP.
+
+| HTTP | Código | Quando |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Corpo inválido (os campos recusados vão em `details`), campo não declarado ou ID que não é UUID |
+| 404 | `EVENT_NOT_FOUND`, `REGISTRATION_NOT_FOUND`, `PAYMENT_NOT_FOUND` | Não existe registro com o ID informado |
+| 404 | `NOT_FOUND` | Rota inexistente |
+| 409 | `EVENT_SOLD_OUT` | O evento não tem vaga |
+| 409 | `EVENT_ALREADY_STARTED` | Inscrição ou criação de pagamento em evento que já começou |
+| 409 | `REGISTRATION_ALREADY_EXISTS` | O e-mail já tem inscrição ativa no evento |
+| 409 | `REGISTRATION_NOT_PENDING` | A inscrição não está pendente para receber, aprovar ou recusar pagamento, ou já foi cancelada ou expirou |
+| 409 | `RESERVATION_EXPIRED` | O prazo da reserva venceu |
+| 409 | `PAYMENT_ALREADY_PENDING` | A inscrição já tem um pagamento pendente |
+| 409 | `PAYMENT_NOT_PENDING` | O pagamento não está pendente ou ainda não foi registrado no gateway |
+| 409 | `PAYMENT_NOT_APPROVED` | Cancelamento de inscrição confirmada sem pagamento aprovado para reembolsar |
+| 409 | `CANCELLATION_DEADLINE_PASSED` | Cancelamento de inscrição confirmada a menos de 24 horas do início do evento |
+| 502 | `GATEWAY_ERROR` | O gateway falhou ou respondeu fora do esperado |
+| 504 | `GATEWAY_TIMEOUT` | O gateway não respondeu a tempo |
+| 500 | `INTERNAL_ERROR` | Erro inesperado. A resposta não traz detalhes internos |
+
+## Decisões e alternativas descartadas
+
+| Decisão | Alternativa descartada | Motivo |
+|---|---|---|
+| A inscrição é a raiz: `registrations` orquestra e `payments` executa | Dependência circular entre os dois módulos | Evita `forwardRef` e import circular em ESM |
+| Transições de estado nas entidades | Regras espalhadas nos services | Cada regra fica em um lugar só e tem teste sem banco |
+| Erros de negócio como `DomainError` com tabela de código para status | Exceções HTTP lançadas nos services e entidades | A entidade não conhece HTTP e a tabela de códigos fica em um arquivo |
+| Vaga liberada pela consulta, status atualizado por tarefa agendada | Expirar só quando alguém acessa a inscrição | A vaga volta na hora e o status não depende de uma consulta |
+| Chamada ao gateway dentro da transação, com a trava aberta | Chamar o gateway fora da transação | Se o gateway falha, nada é gravado e não há o que desfazer. O custo é segurar a trava durante a chamada, por no máximo o timeout |
+| DTOs com `class-validator` | Standard Schema (Zod) | Integração direta com o Swagger |
+| `fetch` nativo com `AbortSignal.timeout` | Biblioteca HTTP externa | Menos dependências, e o cliente fica fácil de simular nos testes |
+| Dinheiro em centavos inteiros | Decimal ou ponto flutuante | Evita erro de arredondamento |
+
+## Limitações conhecidas
+
+- A API não tem autenticação. O desafio lista autenticação como diferencial opcional, e ela não foi feita.
+- As chamadas ao gateway não têm nova tentativa automática, porque os `POST` do gateway não são idempotentes. Uma nova tentativa poderia criar uma segunda cobrança.
+- O limite exato de 24 horas da regra de cancelamento não tem teste automatizado.
+
 ## Uso de inteligência artificial
 
 Uso o Claude Code, da Anthropic. A estrutura inicial do projeto veio do `nest new`, sem IA.
+
+Do módulo de eventos em diante, o trabalho foi dividido em tarefas. Em cada tarefa, uma execução da ferramenta escreveu o código e os testes, e outra execução, separada, revisou o resultado contra os requisitos da tarefa. Três achados dessas revisões viraram commits de correção: `fix(payments): return stored payment after gateway call`, `fix(payments): lock registration when storing gateway result` e `fix(payments): check reservation before declining`.
 
 | Etapa | O que foi feito com IA | Como foi revisado e testado |
 |---|---|---|
@@ -111,8 +541,9 @@ Uso o Claude Code, da Anthropic. A estrutura inicial do projeto veio do `nest ne
 | Docker Compose do banco | Explicação de cada linha do `compose.yaml`, que escrevi à mão, diagnóstico de um mapeamento de porta errado e redação do trecho deste README sobre o banco. | Subi o contêiner, consultei a versão do banco com `psql` dentro dele e conferi a porta publicada com `docker compose port db 5432`. |
 | Conexão com o banco e migrations | Passo a passo e explicação da configuração do TypeORM (`TypeOrmModule.forRootAsync`, `src/database/data-source.ts` e o script `typeorm`), que escrevi à mão. Antes, a ferramenta testou a CLI de migrations em ESM no Node 26 em uma pasta descartável, e depois conferiu cada passo meu. Também redigiu o trecho deste README sobre migrations. | Subi a API e vi a conexão no log, rodei lint, build e os testes unitários e e2e, e criei, apliquei e desfiz uma migration vazia pela CLI. Com o banco parado, a API encerra com erro depois de dez tentativas. |
 | Validação de entrada e formato de erro | A ferramenta propôs o código do filtro global de erros (`src/common/filters/http-error.filter.ts`) e da configuração do `ValidationPipe` (`src/common/validation.pipe.ts`), depois de testá-lo em uma cópia descartável do projeto, e explicou cada parte. Digitei os dois arquivos à mão. A ferramenta escreveu o teste e2e (`test/errors.e2e-spec.ts`) e o registro dos dois no `AppModule`. | Rodei lint, build e os testes. Os e2e cobrem corpo inválido (400 com a lista de campos), campo não declarado (400), rota inexistente (404) e erro inesperado (500, sem expor a mensagem interna). |
-| Swagger UI | A ferramenta consultou a documentação atual do `@nestjs/swagger`, propôs o trecho do `src/main.ts` que serve a UI em `/docs` e explicou cada linha. Eu editei o arquivo e fiz o commit. A ferramenta também redigiu o trecho deste README sobre o Swagger. | Com a API no ar, a ferramenta chamou `/docs` e `/docs-json`: os dois responderam 200, e o JSON traz o título da API e a rota de exemplo. Lint, formatação e os testes unitários e e2e passaram. |
-| Módulo de eventos | A entidade `Event` e a migration da tabela `events` foram digitadas por mim. A ferramenta escreveu os DTOs, o service, o controller, o módulo e os testes e2e (`test/events.e2e-spec.ts`), depois de testar o código em uma cópia descartável do projeto. | Rodei lint, build, os testes unitários e os e2e. A migration foi aplicada, desfeita e aplicada de novo. Os e2e cobrem criação (201), campos inválidos ou ausentes (400), listagem ordenada por início, consulta por ID, ID desconhecido (404) e ID que não é UUID (400). |
-| Módulo de inscrições | A ferramenta escreveu o código do módulo: a entidade `Registration` e a migration da tabela `registrations`, os DTOs, o service, o controller, o cálculo de vagas ocupadas, o campo `availableSeats` nas respostas de evento e os testes e2e. A criação da inscrição trava a linha do evento durante a transação, para que duas requisições não ocupem a mesma vaga. | A ferramenta rodou lint, build, os testes unitários e os e2e, que incluem cinco requisições simultâneas disputando a última vaga. Também aplicou, desfez e aplicou de novo a migration de `registrations`. Os e2e cobrem criação (201), campos inválidos (400), evento lotado, e-mail repetido e evento já iniciado (409), reserva vencida que libera a vaga, consulta por ID (200, 404 e 400) e `availableSeats` na criação, na consulta e na listagem. |
-| Cliente do gateway | A ferramenta conferiu na documentação oficial do Juntos Se Faz as seis chamadas que o projeto usa e escreveu o módulo `gateway` (`src/gateway`): o cliente HTTP com timeout, a conversão das falhas nos erros `GATEWAY_TIMEOUT` e `GATEWAY_ERROR` e os testes unitários, que trocam o `fetch` por um falso. | A ferramenta rodou lint, build, os testes unitários e os e2e. Os unitários cobrem a criação do Pix (centavos convertidos em reais, cabeçalhos e timeout), as cinco ações, tempo esgotado, falha de rede, HTTP 401, 422, 429, 500 e 503, corpo que não é JSON, criação sem `pix_code`, status inesperado e a ausência do token e do corpo do gateway nos logs e nas mensagens de erro. Para confirmar que esse último teste pega um vazamento, a ferramenta pôs de propósito a mensagem do erro no log, viu o teste falhar e desfez a mudança. Depois fez uma chamada real ao staging, que criou um pagamento de R$ 10,00 e o aprovou: o `id` veio com o prefixo `payments_` e o `pix_code` com `SIMULATED_PIX_NOT_PAYABLE_`. |
-| Pagamentos, cancelamento e expiração | A ferramenta escreveu a entidade `Payment` e a migration da tabela `payments`, a criação e a consulta de pagamento, a aprovação e a recusa, o cancelamento de inscrição com reembolso e a expiração das reservas por uma tarefa agendada com `@nestjs/schedule`. Também escreveu os testes e2e de cada parte, que trocam o gateway por um falso. Toda operação de pagamento trava a linha da inscrição até o fim da transação, para que duas operações na mesma inscrição não se cruzem. | A ferramenta rodou lint, build, os testes unitários e os e2e, entre eles os de concorrência: cinco pedidos de pagamento simultâneos para a mesma inscrição criam um único pagamento. Também aplicou, desfez e aplicou de novo a migration de `payments`. Contra o staging real do gateway, criou um pagamento, recusou e viu a inscrição continuar pendente. Depois criou outro, aprovou e viu a inscrição confirmada. Cancelou essa inscrição e viu o pagamento reembolsado e a vaga liberada. Por fim subiu a API com um token inválido, pediu um pagamento e recebeu 502, com o pagamento gravado como `failed`. |
+| Swagger UI | A ferramenta consultou a documentação atual do `@nestjs/swagger`, propôs o trecho do `src/main.ts` que serve a UI em `/docs` e explicou cada linha. Eu editei o arquivo e fiz o commit. A ferramenta também redigiu o trecho deste README sobre o Swagger. | Com a API no ar, a ferramenta chamou `/docs` e `/docs-json`: os dois responderam 200, e o JSON traz o título da API. Lint, formatação e os testes unitários e e2e passaram. |
+| Módulo de eventos | A entidade `Event` e a migration da tabela `events` foram digitadas por mim. A ferramenta escreveu os DTOs, o service, o controller, o módulo e os testes e2e (`test/events.e2e-spec.ts`), depois de testar o código em uma cópia descartável do projeto. | A ferramenta rodou lint, build e os testes unitários e e2e, e aplicou, desfez e aplicou de novo a migration. Com a API no ar, chamou os endpoints: criação (201), consulta (200), listagem (200), lotação 0 (400, com o campo em `details`), ID desconhecido (404 `EVENT_NOT_FOUND`) e ID que não é UUID (400). |
+| Módulo de inscrições | A ferramenta escreveu os erros de domínio (`DomainError` e a tabela de códigos), a entidade `Registration` e a migration da tabela `registrations`, a criação da inscrição com reserva de vaga, a consulta da inscrição, o campo `availableSeats` nas respostas de evento e os testes. | A ferramenta rodou lint, build, os testes unitários (transições de estado da entidade, sem banco) e os e2e, e aplicou, desfez e aplicou de novo a migration. Um e2e manda cinco requisições simultâneas para a última vaga: uma recebe 201 e quatro recebem 409. Com a trava de linha removida de propósito, esse teste falha. Com a API no ar, a ferramenta seguiu os passos 1 a 3 do roteiro manual e viu os resultados esperados. |
+| Cliente do gateway | A ferramenta conferiu na documentação oficial do Juntos Se Faz as seis chamadas que o projeto usa e escreveu o módulo `gateway`: o cliente HTTP com timeout, a conversão das falhas em `GATEWAY_TIMEOUT` e `GATEWAY_ERROR` e os testes unitários. | A ferramenta comparou as seis chamadas com a página da documentação oficial e não achou diferença. Os 17 testes unitários trocam o `fetch` por um falso e não usam a rede. Um deles prova que o token e o corpo da resposta do gateway não chegam à mensagem de erro nem ao log, e falha quando um vazamento é posto de propósito. Pelo cliente compilado, a ferramenta chamou o staging real: criou um pagamento Pix (201) e chamou `approve`, `decline`, `cancel`, `refund` e `expire` (200 em cada). Um token inválido deu `GATEWAY_ERROR` e um timeout de 1 ms deu `GATEWAY_TIMEOUT`. |
+| Pagamentos, cancelamento e expiração | A ferramenta escreveu a entidade `Payment` e a migration da tabela `payments`, a criação e a consulta de pagamento, a aprovação e a recusa, o cancelamento de inscrição com reembolso, a tarefa agendada que expira as reservas e os testes e2e de cada parte, com o gateway trocado por um falso. | A ferramenta rodou lint, build, os testes unitários (as 42 combinações de estado e transição do pagamento) e os e2e, e aplicou, desfez e aplicou de novo a migration. Os e2e de concorrência mostram que cinco pedidos de pagamento simultâneos criam um pagamento só, que aprovar e recusar ao mesmo tempo deixa um vencedor só e que cancelar e aprovar ao mesmo tempo termina em estado consistente. Cada um falha quando a proteção dele é removida de propósito. Com a API ligada ao staging real, a ferramenta seguiu os 8 passos do roteiro manual e viu o resultado esperado em cada um, inclusive `expire: HTTP 200` do gateway no passo 7 e o 502 com o pagamento `failed` no passo 8. |
+| Fechamento: Swagger e README | A ferramenta removeu a rota de exemplo `GET /` e os testes dela, revisou os exemplos e as respostas de erro do Swagger, separou a montagem do documento OpenAPI em `src/openapi.ts`, escreveu um teste e2e sobre esse documento e escreveu este README. | O teste e2e lê o documento OpenAPI e confere as dez rotas, o resumo de cada uma, o conjunto exato de códigos de status de cada rota e um exemplo em toda resposta de erro. Com a API no ar, `/docs` e `/docs-json` responderam 200, com dez operações e sem a rota de exemplo. Para este README, a ferramenta rodou os comandos na ordem em que aparecem: `bun install`, `docker compose up -d`, `migration:run` (nenhuma pendente), a subida da API em outra porta, a conferência do token (200), os 8 passos do roteiro manual contra o staging real, com o resultado esperado em cada um, e os testes unitários (75) e e2e (89), todos passando. Ficaram de fora `cp .env.example .env`, porque o `.env` já existia, e `migration:revert`, que apagaria a tabela `payments` com os dados locais. Os seis diagramas Mermaid foram renderizados sem erro com o `mermaid-cli`. |
