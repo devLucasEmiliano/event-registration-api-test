@@ -25,7 +25,10 @@ Pré-requisito: Docker. Para rodar a API fora do Docker ou rodar os testes, tamb
 cp .env.example .env
 ```
 
-Abra o `.env` e preencha `GATEWAY_TOKEN` com o token de teste do Juntos Se Faz, que fica em "Minha conta" no site do gateway. Sem ele a API não sobe.
+Abra o `.env` e preencha três variáveis. A API não sobe sem elas.
+
+- `GATEWAY_TOKEN`: o token de teste do Juntos Se Faz, que fica em "Minha conta" no site do gateway.
+- `ADMIN_API_KEY` e `CLIENT_API_KEY`: as chaves de acesso da API, com pelo menos 32 caracteres e diferentes entre si. Gere cada uma com `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 
 ### Com Docker
 
@@ -62,6 +65,8 @@ A API lê as variáveis do arquivo `.env` e confere todas na subida. Se uma obri
 | `GATEWAY_TOKEN` | sim | | Token Bearer do gateway. Fica só no `.env`, que está fora do git |
 | `GATEWAY_TIMEOUT_MS` | não | `5000` | Tempo máximo de cada chamada ao gateway, em milissegundos |
 | `RESERVATION_TTL_MINUTES` | não | `30` | Prazo da reserva de vaga, em minutos |
+| `ADMIN_API_KEY` | sim | | Chave de acesso de administrador, com pelo menos 32 caracteres |
+| `CLIENT_API_KEY` | sim | | Chave de acesso de cliente, com pelo menos 32 caracteres e diferente da de administrador |
 
 Para conferir se o token funciona, sem exibi-lo no terminal:
 
@@ -87,11 +92,11 @@ bun run typeorm migration:revert -d src/database/data-source.ts
 
 ### Pelo Swagger UI
 
-Com a API no ar, o Swagger UI fica em `http://localhost:3000/docs` e o documento OpenAPI em `http://localhost:3000/docs-json`. Para chamar um endpoint, abra-o, clique em "Try it out" e depois em "Execute". Valores de dinheiro vão em centavos (`15000` é R$ 150,00) e datas em ISO 8601.
+Com a API no ar, o Swagger UI fica em `http://localhost:3000/docs` e o documento OpenAPI em `http://localhost:3000/docs-json`. Os dois abrem sem chave. Antes de chamar um endpoint, clique em "Authorize", cole a `ADMIN_API_KEY` do seu `.env` e confirme: o Swagger manda a chave no cabeçalho `X-API-Key` de cada chamada e a guarda mesmo se a página for recarregada. Depois abra o endpoint, clique em "Try it out" e em "Execute". Valores de dinheiro vão em centavos (`15000` é R$ 150,00) e datas em ISO 8601.
 
 ### Roteiro de teste manual
 
-Este roteiro passa pelo fluxo inteiro no Swagger UI, com chamadas reais ao staging do gateway.
+Este roteiro passa pelo fluxo inteiro no Swagger UI, com chamadas reais ao staging do gateway. Comece clicando em "Authorize" e colando a `ADMIN_API_KEY`.
 
 1. Em `POST /events`, crie um evento com uma vaga e início daqui a mais de 24 horas, porque o passo 6 cancela uma inscrição confirmada, o que só é permitido até 24 horas antes do evento:
 
@@ -143,7 +148,7 @@ bun run test:e2e
 
 Os testes unitários não usam banco nem rede. Eles cobrem a validação das variáveis de ambiente, as transições de estado das entidades `Registration` e `Payment` (as 42 combinações de estado e transição do pagamento) e o cliente do gateway, com o `fetch` trocado por um falso.
 
-Os testes e2e sobem a aplicação inteira com o banco local e trocam o cliente do gateway por um falso, então nenhuma chamada vai ao staging. Eles precisam do banco no ar, das migrations aplicadas e do `.env` preenchido, porque a validação das variáveis roda na subida. Cada arquivo apaga no fim o que criou. Os e2e cobrem todos os endpoints com os erros de cada um, as falhas do gateway, a expiração de reservas, o documento OpenAPI e quatro casos de concorrência: cinco inscrições simultâneas para a última vaga, cinco pedidos de pagamento simultâneos para a mesma inscrição, aprovação e recusa ao mesmo tempo e cancelamento e aprovação ao mesmo tempo.
+Os testes e2e sobem a aplicação inteira com o banco local e trocam o cliente do gateway por um falso, então nenhuma chamada vai ao staging. O guard das chaves de acesso fica desligado em todos, menos no `test/auth.e2e-spec.ts`, que testa as chaves. Eles precisam do banco no ar, das migrations aplicadas e do `.env` preenchido, porque a validação das variáveis roda na subida. Cada arquivo apaga no fim o que criou. Os e2e cobrem todos os endpoints com os erros de cada um, as falhas do gateway, a expiração de reservas, o documento OpenAPI e quatro casos de concorrência: cinco inscrições simultâneas para a última vaga, cinco pedidos de pagamento simultâneos para a mesma inscrição, aprovação e recusa ao mesmo tempo e cancelamento e aprovação ao mesmo tempo.
 
 Não rode os e2e com a API no ar, nem a do Docker (`docker compose stop api` para parar). A tarefa de expiração da API usa o mesmo banco e pode mudar linhas que os testes criaram.
 
@@ -175,25 +180,36 @@ Ficam fora do projeto: eventos gratuitos, edição e exclusão de eventos, lista
 
 ## Endpoints
 
-| Método | Rota | O que faz | Sucesso | Erros |
-|---|---|---|---|---|
-| POST | `/events` | Cria um evento | 201 | 400 |
-| GET | `/events` | Lista os eventos, do início mais próximo ao mais distante | 200 | |
-| GET | `/events/{id}` | Consulta um evento | 200 | 400, 404 |
-| POST | `/events/{eventId}/registrations` | Cria a inscrição e reserva a vaga | 201 | 400, 404, 409 |
-| GET | `/registrations/{id}` | Consulta a inscrição com os pagamentos dela | 200 | 400, 404 |
-| POST | `/registrations/{id}/cancel` | Cancela a inscrição, com reembolso se estiver confirmada | 200 | 400, 404, 409, 502, 504 |
-| POST | `/registrations/{id}/payments` | Cria um pagamento Pix para a inscrição | 201 | 400, 404, 409, 502, 504 |
-| GET | `/payments` | Lista o histórico de pagamentos, com filtros e paginação | 200 | 400 |
-| GET | `/payments/{id}` | Consulta um pagamento | 200 | 400, 404 |
-| POST | `/payments/{id}/approve` | Aprova o pagamento no gateway e confirma a inscrição | 200 | 400, 404, 409, 502, 504 |
-| POST | `/payments/{id}/decline` | Recusa o pagamento no gateway | 200 | 400, 404, 409, 502, 504 |
+| Método | Rota | O que faz | Chave | Sucesso | Erros |
+|---|---|---|---|---|---|
+| POST | `/events` | Cria um evento | admin | 201 | 400, 401, 403 |
+| GET | `/events` | Lista os eventos, do início mais próximo ao mais distante | qualquer | 200 | 401 |
+| GET | `/events/{id}` | Consulta um evento | qualquer | 200 | 400, 401, 404 |
+| POST | `/events/{eventId}/registrations` | Cria a inscrição e reserva a vaga | qualquer | 201 | 400, 401, 404, 409 |
+| GET | `/registrations/{id}` | Consulta a inscrição com os pagamentos dela | qualquer | 200 | 400, 401, 404 |
+| POST | `/registrations/{id}/cancel` | Cancela a inscrição, com reembolso se estiver confirmada | qualquer | 200 | 400, 401, 404, 409, 502, 504 |
+| POST | `/registrations/{id}/payments` | Cria um pagamento Pix para a inscrição | qualquer | 201 | 400, 401, 404, 409, 502, 504 |
+| GET | `/payments` | Lista o histórico de pagamentos, com filtros e paginação | qualquer | 200 | 400, 401 |
+| GET | `/payments/{id}` | Consulta um pagamento | qualquer | 200 | 400, 401, 404 |
+| POST | `/payments/{id}/approve` | Aprova o pagamento no gateway e confirma a inscrição | admin | 200 | 400, 401, 403, 404, 409, 502, 504 |
+| POST | `/payments/{id}/decline` | Recusa o pagamento no gateway | admin | 200 | 400, 401, 403, 404, 409, 502, 504 |
 
 As respostas de evento trazem `availableSeats`, as vagas livres no momento.
 
 `GET /payments` devolve `{ items, total, limit, offset }`, do pagamento mais recente para o mais antigo. Os filtros são opcionais e se combinam: `status`, `eventId`, `registrationId`, `createdFrom` (inclusive) e `createdTo` (exclusive). A paginação usa `limit` (de 1 a 100, padrão 20) e `offset` (padrão 0), e `total` conta todos os pagamentos que atendem aos filtros. Exemplo: `GET /payments?eventId={id}&status=approved&limit=10`.
 
 Toda rota com ID devolve 400 quando o valor não é um UUID. As rotas `POST` de pagamento e de cancelamento não têm corpo. O JSON usa `camelCase`, dinheiro em centavos inteiros e datas em ISO 8601.
+
+## Autenticação e autorização
+
+Toda rota pede o cabeçalho `X-API-Key`. Só o Swagger UI (`/docs`) e o documento OpenAPI (`/docs-json`) ficam abertos. Há duas chaves, definidas no `.env`:
+
+- `ADMIN_API_KEY` pode tudo. É a chave do organizador e do sistema que recebe os avisos do gateway.
+- `CLIENT_API_KEY` é a chave do aplicativo usado pelos participantes. Ela inscreve, paga, consulta e cancela, mas recebe 403 `ADMIN_KEY_REQUIRED` ao criar evento e ao aprovar ou recusar pagamento. Essas duas rotas fazem o papel do aviso do gateway, e um participante que as chamasse poderia aprovar o próprio pagamento.
+
+Sem a chave, ou com uma chave que não existe, a resposta é 401 `INVALID_API_KEY`. A conferência é feita por um guard global (`src/common/auth/api-key.guard.ts`) antes da validação da entrada, então a chave cliente recebe 403 em `approve` mesmo com um ID que não existe. As rotas só de administrador levam o decorator `@AdminOnly()`.
+
+O guard compara o SHA-256 da chave recebida com o de cada chave configurada usando `timingSafeEqual`, para que o tempo da resposta não indique quantos caracteres batem. A subida da API recusa chaves com menos de 32 caracteres ou iguais entre si. As chaves não aparecem nos logs.
 
 ## Arquitetura
 
@@ -529,6 +545,8 @@ Os erros de negócio são um `DomainError` com um código. A tabela de código p
 | 409 | `CANCELLATION_DEADLINE_PASSED` | Cancelamento de inscrição confirmada a menos de 24 horas do início do evento |
 | 502 | `GATEWAY_ERROR` | O gateway falhou ou respondeu fora do esperado |
 | 504 | `GATEWAY_TIMEOUT` | O gateway não respondeu a tempo |
+| 401 | `INVALID_API_KEY` | Cabeçalho `X-API-Key` ausente ou com chave que não existe |
+| 403 | `ADMIN_KEY_REQUIRED` | A chave cliente chamou uma rota só de administrador |
 | 500 | `INTERNAL_ERROR` | Erro inesperado. A resposta não traz detalhes internos |
 
 ## Decisões e alternativas descartadas
@@ -543,10 +561,11 @@ Os erros de negócio são um `DomainError` com um código. A tabela de código p
 | DTOs com `class-validator` | Standard Schema (Zod) | Integração direta com o Swagger |
 | `fetch` nativo com `AbortSignal.timeout` | Biblioteca HTTP externa | Menos dependências, e o cliente fica fácil de simular nos testes |
 | Dinheiro em centavos inteiros | Decimal ou ponto flutuante | Evita erro de arredondamento |
+| Guard próprio com duas chaves fixas no ambiente | `@nestjs/authentication` e `@nestjs/authorization` | Os pacotes oficiais servem para chaves emitidas e guardadas em banco e para políticas por usuário. Duas chaves e dois papéis cabem em um guard de 70 linhas, sem duas dependências novas |
 
 ## Limitações conhecidas
 
-- A API não tem autenticação. O desafio lista autenticação como diferencial opcional, e ela não foi feita.
+- As chaves de acesso identificam o aplicativo, não a pessoa. A chave cliente consulta qualquer inscrição ou pagamento cujo ID conheça e lista o histórico inteiro. Separar os dados por participante exigiria login de participante, que está fora do escopo.
 - As chamadas ao gateway não têm nova tentativa automática, porque os `POST` do gateway não são idempotentes. Uma nova tentativa poderia criar uma segunda cobrança.
 - O limite exato de 24 horas da regra de cancelamento não tem teste automatizado.
 
@@ -573,3 +592,4 @@ Do módulo de eventos em diante, o trabalho foi dividido em tarefas. Em cada tar
 | Docker da API | A ferramenta escreveu o `Dockerfile` (build em etapas: Bun instala as dependências e o Node compila e roda), o `.dockerignore`, o serviço `api` e o healthcheck do banco no `compose.yaml`, o glob de migrations do `src/database/data-source.ts`, que agora acha os `.js` compilados em `dist/`, e o `enableShutdownHooks` do `src/main.ts`. | A ferramenta subiu a imagem em um projeto do compose separado, com banco vazio: o contêiner aplicou as três migrations, `/docs` respondeu 200, um evento foi criado e um pagamento Pix real foi criado no staging de dentro do contêiner. O `docker compose stop` encerrou a API em 1 segundo. Os testes unitários e e2e continuaram passando. |
 | Histórico e filtros de pagamentos | A ferramenta escreveu a rota `GET /payments`, com os filtros `status`, `eventId`, `registrationId`, `createdFrom` e `createdTo` e a paginação por `limit` e `offset` (`src/payments/dto/list-payments-query.dto.ts`, `src/payments/dto/payment-list-response.dto.ts` e `PaymentsService.findAll`), a documentação no Swagger e o teste e2e `test/payment-history.e2e-spec.ts`. | O e2e cria um evento com um pagamento recusado e outro pendente e confere a ordem, cada filtro, a paginação com o total e o 400 para status desconhecido, `limit` acima de 100, `offset` negativo, ID que não é UUID, data inválida e parâmetro não declarado. O teste do OpenAPI passou a exigir a rota nova com os códigos 200 e 400, e a mensagem do exemplo de 400 no Swagger foi conferida contra a mensagem real do `class-validator`. |
 | Logs estruturados e cabeçalhos de segurança | A ferramenta ligou o `ConsoleLogger` do Nest em modo JSON, escreveu o middleware que registra cada requisição (`src/common/request-logger.middleware.ts`) e o teste unitário dele, e adicionou o `helmet` em `src/main.ts`, sem a diretiva `upgrade-insecure-requests`. | O teste unitário confere os campos da linha de log e que um cabeçalho com a chave de acesso não aparece nela. Com a API compilada no ar, a ferramenta conferiu as linhas JSON no terminal, os cabeçalhos `Content-Security-Policy` e `X-Content-Type-Options` na resposta de `/docs` e que o HTML do Swagger UI só carrega scripts do próprio servidor, o que a política permite. |
+| Autenticação e autorização | A ferramenta escreveu o guard global das chaves de acesso (`src/common/auth/api-key.guard.ts`), os decorators `@ApiKeyAuth()` e `@AdminOnly()`, que também documentam o 401 e o 403 no Swagger, o esquema `X-API-Key` no documento OpenAPI, a validação das duas chaves na subida e os testes. Antes, consultou o guia oficial de autenticação do NestJS e optou por um guard próprio em vez de `@nestjs/authentication`, pelo motivo descrito em "Decisões e alternativas descartadas". | O e2e `test/auth.e2e-spec.ts` sobe a API com o guard e confere o 401 sem chave e com chave errada, o 403 da chave cliente em criar evento, aprovar e recusar, e o acesso da chave admin. O teste do OpenAPI passou a exigir o esquema de segurança em todas as rotas e os códigos 401 e 403. Os testes unitários da configuração cobrem chave curta e chaves iguais. Com a API compilada no ar, a ferramenta repetiu as chamadas com `curl`, conferiu que as chaves não aparecem no log e renderizou o Swagger UI no Chrome headless: a página carregou com o botão Authorize e as 11 rotas. |
