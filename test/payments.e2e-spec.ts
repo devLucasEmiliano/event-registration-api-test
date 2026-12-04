@@ -274,6 +274,54 @@ describe('Payments (e2e)', () => {
       ]);
     });
 
+    // O gateway falso encerra o pagamento no meio da chamada, como faria um
+    // cancelamento ou uma expiração concorrente.
+    it('returns the stored payment when it is closed during the gateway call', async () => {
+      const registration = await createRegistration();
+      gateway.createPixPayment.mockImplementationOnce(
+        async ({ reference }: { reference: string }) => {
+          await payments.update(reference, { status: 'cancelled' });
+          return {
+            id: 'payments_closed',
+            pixCode: 'SIMULATED_PIX_NOT_PAYABLE_payments_closed',
+          };
+        },
+      );
+
+      const response = await pay(registration.id).expect(201);
+
+      const stored = await request(app.getHttpServer())
+        .get(`/payments/${response.body.id}`)
+        .expect(200);
+      expect(response.body).toEqual(stored.body);
+      expect(stored.body).toMatchObject({
+        status: 'cancelled',
+        gatewayPaymentId: 'payments_closed',
+        pixCode: 'SIMULATED_PIX_NOT_PAYABLE_payments_closed',
+      });
+    });
+
+    it('keeps the status set during a failed gateway call', async () => {
+      const registration = await createRegistration();
+      gateway.createPixPayment.mockImplementationOnce(
+        async ({ reference }: { reference: string }) => {
+          await payments.update(reference, { status: 'cancelled' });
+          throw new GatewayError(
+            'GATEWAY_ERROR',
+            'Falha na comunicação com o gateway de pagamento.',
+          );
+        },
+      );
+
+      await pay(registration.id).expect(502);
+
+      expect(
+        await payments.findBy({ registrationId: registration.id }),
+      ).toEqual([
+        expect.objectContaining({ status: 'cancelled', failureReason: null }),
+      ]);
+    });
+
     it('creates a single payment for five concurrent requests', async () => {
       const registration = await createRegistration();
       // Abre cinco conexões antes. Sem isso, a primeira requisição termina

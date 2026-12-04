@@ -76,10 +76,8 @@ export class PaymentsService {
       );
     });
 
-    // A chamada HTTP fica fora da transação. Por isso cada gravação abaixo só
-    // vale se o pagamento ainda estiver pending: um cancelamento ou uma
-    // expiração pode tê-lo encerrado enquanto o gateway respondia.
-    const stillPending = { id: payment.id, status: 'pending' } as const;
+    // A chamada HTTP fica fora da transação, então um cancelamento ou uma
+    // expiração pode encerrar o pagamento enquanto o gateway responde.
     try {
       const created = await this.gateway.createPixPayment({
         amountCents: payment.amountCents,
@@ -92,16 +90,20 @@ export class PaymentsService {
         throw error;
       }
       payment.fail(error.code);
-      await this.payments.update(stillPending, {
-        status: payment.status,
-        failureReason: payment.failureReason,
-      });
+      // Só vira failed se ninguém encerrou o pagamento nesse meio-tempo.
+      await this.payments.update(
+        { id: payment.id, status: 'pending' },
+        { status: payment.status, failureReason: payment.failureReason },
+      );
       throw error;
     }
-    await this.payments.update(stillPending, {
+    // Filtra só pelo id: só esta etapa grava essas duas colunas, então não
+    // desfaz um cancelamento, e o ID da cobrança no gateway nunca se perde.
+    await this.payments.update(payment.id, {
       gatewayPaymentId: payment.gatewayPaymentId,
       pixCode: payment.pixCode,
     });
-    return payment;
+    // Devolve o que está gravado: o status pode ter mudado durante a chamada.
+    return this.findOne(payment.id);
   }
 }
