@@ -1,4 +1,4 @@
-import { Controller, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import {
   ApiBadGatewayResponse,
   ApiBadRequestResponse,
@@ -6,6 +6,7 @@ import {
   ApiCreatedResponse,
   ApiGatewayTimeoutResponse,
   ApiNotFoundResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiParam,
   ApiTags,
@@ -120,5 +121,44 @@ export class PaymentsController {
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<PaymentResponseDto> {
     return PaymentResponseDto.fromEntity(await this.paymentsService.create(id));
+  }
+
+  @Get('payments/:id')
+  @ApiOperation({
+    summary: 'Consulta um pagamento',
+    description:
+      'Devolve o pagamento como está gravado no banco da API. O gateway não é consultado, porque o staging não guarda os pagamentos.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'ID do pagamento.' })
+  @ApiOkResponse({
+    description: 'Pagamento encontrado.',
+    type: PaymentResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'O ID informado não é um UUID.',
+    type: ErrorResponseDto,
+    example: {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Validation failed (uuid is expected)',
+      details: [],
+    },
+  })
+  @ApiNotFoundResponse({
+    description: 'Não existe pagamento com esse ID.',
+    type: ErrorResponseDto,
+    example: {
+      statusCode: 404,
+      code: 'PAYMENT_NOT_FOUND',
+      message: 'Pagamento não encontrado.',
+      details: [],
+    },
+  })
+  async findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<PaymentResponseDto> {
+    return PaymentResponseDto.fromEntity(
+      await this.paymentsService.findOne(id),
+    );
   }
 }

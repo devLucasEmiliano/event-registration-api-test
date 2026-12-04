@@ -19,7 +19,11 @@ export class RegistrationsService {
   ) {}
 
   async findOne(id: string): Promise<Registration> {
-    const registration = await this.registrations.findOneBy({ id });
+    const registration = await this.registrations.findOne({
+      where: { id },
+      relations: { payments: true },
+      order: { payments: { createdAt: 'ASC' } },
+    });
     if (!registration) {
       throw new DomainError(
         'REGISTRATION_NOT_FOUND',
@@ -91,6 +95,7 @@ export class RegistrationsService {
           expiresAt: new Date(now.getTime() + ttlMinutes * 60_000),
           confirmedAt: null,
           cancelledAt: null,
+          payments: [],
         }),
       );
     });

@@ -296,4 +296,64 @@ describe('Payments (e2e)', () => {
       );
     });
   });
+
+  describe('GET /payments/:id', () => {
+    it('gets a payment by id', async () => {
+      const registration = await createRegistration();
+      const created = await pay(registration.id).expect(201);
+
+      const response = await request(app.getHttpServer())
+        .get(`/payments/${created.body.id}`)
+        .expect(200);
+
+      expect(response.body).toEqual(created.body);
+    });
+
+    it('answers 404 PAYMENT_NOT_FOUND', async () => {
+      const response = await request(app.getHttpServer())
+        .get(`/payments/${randomUUID()}`)
+        .expect(404);
+
+      expect(response.body).toEqual({
+        statusCode: 404,
+        code: 'PAYMENT_NOT_FOUND',
+        message: 'Pagamento não encontrado.',
+        details: [],
+      });
+    });
+
+    it('answers 400 for a non-UUID id', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/payments/abc')
+        .expect(400);
+
+      expect(response.body.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('lists the payments in GET /registrations/:id', async () => {
+      const registration = await createRegistration();
+      gateway.createPixPayment.mockRejectedValueOnce(
+        new GatewayError(
+          'GATEWAY_ERROR',
+          'Falha na comunicação com o gateway de pagamento.',
+        ),
+      );
+      await pay(registration.id).expect(502);
+      const second = await pay(registration.id).expect(201);
+
+      const response = await request(app.getHttpServer())
+        .get(`/registrations/${registration.id}`)
+        .expect(200);
+
+      // Em ordem de criação: a tentativa que falhou vem primeiro.
+      expect(response.body.payments).toEqual([
+        expect.objectContaining({
+          registrationId: registration.id,
+          status: 'failed',
+          failureReason: 'GATEWAY_ERROR',
+        }),
+        second.body,
+      ]);
+    });
+  });
 });

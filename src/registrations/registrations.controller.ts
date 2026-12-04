@@ -125,7 +125,7 @@ export class RegistrationsController {
   @ApiOperation({
     summary: 'Consulta uma inscrição',
     description:
-      'Devolve a inscrição com o status atual, o valor a pagar e o prazo da reserva.',
+      'Devolve a inscrição com o status atual, o valor a pagar, o prazo da reserva e as tentativas de pagamento, em ordem de criação.',
   })
   @ApiParam({ name: 'id', format: 'uuid', description: 'ID da inscrição.' })
   @ApiOkResponse({

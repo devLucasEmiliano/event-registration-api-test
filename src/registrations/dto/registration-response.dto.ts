@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { PaymentResponseDto } from '../../payments/dto/payment-response.dto.js';
 import {
   REGISTRATION_STATUSES,
   type Registration,
@@ -46,6 +47,12 @@ export class RegistrationResponseDto {
   @ApiProperty({ type: Date, nullable: true, example: null })
   cancelledAt: Date | null;
 
+  @ApiProperty({
+    type: [PaymentResponseDto],
+    description: 'Tentativas de pagamento, da mais antiga para a mais recente.',
+  })
+  payments: PaymentResponseDto[];
+
   // Escolhe campo a campo o que sai na resposta, sem as colunas internas.
   static fromEntity(registration: Registration): RegistrationResponseDto {
     return {
@@ -58,6 +65,9 @@ export class RegistrationResponseDto {
       expiresAt: registration.expiresAt,
       confirmedAt: registration.confirmedAt,
       cancelledAt: registration.cancelledAt,
+      payments: registration.payments.map((payment) =>
+        PaymentResponseDto.fromEntity(payment),
+      ),
     };
   }
 }

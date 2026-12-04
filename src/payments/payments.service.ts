@@ -17,6 +17,14 @@ export class PaymentsService {
     private readonly payments: Repository<Payment>,
   ) {}
 
+  async findOne(id: string): Promise<Payment> {
+    const payment = await this.payments.findOneBy({ id });
+    if (!payment) {
+      throw new DomainError('PAYMENT_NOT_FOUND', 'Pagamento não encontrado.');
+    }
+    return payment;
+  }
+
   // Duas etapas: o pagamento é gravado antes da chamada ao gateway, para que
   // uma falha do gateway também fique registrada.
   async create(registrationId: string): Promise<Payment> {

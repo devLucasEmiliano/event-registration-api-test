@@ -83,6 +83,7 @@ describe('Registrations (e2e)', () => {
       expiresAt: expect.any(String),
       confirmedAt: null,
       cancelledAt: null,
+      payments: [],
     });
     const expiresAt = new Date(response.body.expiresAt).getTime();
     expect(expiresAt).toBeGreaterThanOrEqual(before + ttlMs);
