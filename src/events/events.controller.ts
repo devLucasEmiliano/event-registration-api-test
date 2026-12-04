@@ -48,19 +48,26 @@ export class EventsController {
     },
   })
   async create(@Body() dto: CreateEventDto): Promise<EventResponseDto> {
-    return EventResponseDto.fromEntity(await this.eventsService.create(dto));
+    // Evento novo não tem inscrições, então nenhuma vaga está ocupada.
+    return EventResponseDto.fromEntity(await this.eventsService.create(dto), 0);
   }
 
   @Get()
   @ApiOperation({
     summary: 'Lista os eventos',
     description:
-      'Devolve todos os eventos, do início mais próximo ao mais distante.',
+      'Devolve todos os eventos, do início mais próximo ao mais distante, com as vagas disponíveis de cada um.',
   })
   @ApiOkResponse({ description: 'Lista de eventos.', type: [EventResponseDto] })
   async findAll(): Promise<EventResponseDto[]> {
     const events = await this.eventsService.findAll();
-    return events.map((event) => EventResponseDto.fromEntity(event));
+    const occupied = await this.eventsService.occupiedSeats(
+      events.map((event) => event.id),
+      new Date(),
+    );
+    return events.map((event) =>
+      EventResponseDto.fromEntity(event, occupied.get(event.id) ?? 0),
+    );
   }
 
   @Get(':id')
@@ -90,6 +97,8 @@ export class EventsController {
   async findOne(
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<EventResponseDto> {
-    return EventResponseDto.fromEntity(await this.eventsService.findOne(id));
+    const event = await this.eventsService.findOne(id);
+    const occupied = await this.eventsService.occupiedSeats([id], new Date());
+    return EventResponseDto.fromEntity(event, occupied.get(id) ?? 0);
   }
 }

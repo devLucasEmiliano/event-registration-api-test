@@ -28,15 +28,24 @@ export class EventResponseDto {
   })
   priceCents: number;
 
+  @ApiProperty({
+    type: 'integer',
+    example: 12,
+    description:
+      'Vagas livres agora: a lotação menos as inscrições confirmadas e as pendentes com a reserva dentro do prazo.',
+  })
+  availableSeats: number;
+
   // Escolhe campo a campo o que sai na resposta. A entidade tem colunas
   // internas (created_at, updated_at) que não fazem parte do contrato.
-  static fromEntity(event: Event): EventResponseDto {
+  static fromEntity(event: Event, occupied: number): EventResponseDto {
     return {
       id: event.id,
       name: event.name,
       startsAt: event.startsAt,
       capacity: event.capacity,
       priceCents: event.priceCents,
+      availableSeats: Math.max(0, event.capacity - occupied),
     };
   }
 }

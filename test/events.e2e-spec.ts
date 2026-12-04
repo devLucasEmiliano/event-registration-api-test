@@ -4,9 +4,10 @@ import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { AppModule } from './../src/app.module.js';
 import { Event } from './../src/events/entities/event.entity.js';
+import { Registration } from './../src/registrations/entities/registration.entity.js';
 
 const validBody = {
   name: 'Workshop de NestJS',
@@ -18,6 +19,7 @@ const validBody = {
 describe('Events (e2e)', () => {
   let app: INestApplication<App>;
   let events: Repository<Event>;
+  let registrations: Repository<Registration>;
   // Os testes usam o banco local, então apagam o que criaram.
   const createdIds: string[] = [];
 
@@ -38,10 +40,13 @@ describe('Events (e2e)', () => {
     app = moduleFixture.createNestApplication();
     await app.init();
     events = app.get(getRepositoryToken(Event));
+    registrations = app.get(getRepositoryToken(Registration));
   });
 
   afterAll(async () => {
     if (createdIds.length > 0) {
+      // A chave estrangeira é RESTRICT: inscrições saem antes dos eventos.
+      await registrations.delete({ eventId: In(createdIds) });
       await events.delete(createdIds);
     }
     await app.close();
@@ -53,6 +58,7 @@ describe('Events (e2e)', () => {
     expect(body).toEqual({
       id: expect.stringMatching(/^[0-9a-f-]{36}$/),
       ...validBody,
+      availableSeats: 30,
     });
   });
 
@@ -116,6 +122,55 @@ describe('Events (e2e)', () => {
       .expect(200);
 
     expect(response.body).toEqual(created);
+  });
+
+  function register(eventId: string, participantEmail: string) {
+    return request(app.getHttpServer())
+      .post(`/events/${eventId}/registrations`)
+      .send({ participantName: 'Ana Souza', participantEmail })
+      .expect(201);
+  }
+
+  it('shows one seat less after a registration', async () => {
+    const busy = await createEvent({ capacity: 5 });
+    const busier = await createEvent({ capacity: 5 });
+    const empty = await createEvent({ capacity: 5 });
+    await register(busy.id, 'a@example.com');
+    await register(busier.id, 'a@example.com');
+    await register(busier.id, 'b@example.com');
+
+    const single = await request(app.getHttpServer())
+      .get(`/events/${busy.id}`)
+      .expect(200);
+    expect(single.body.availableSeats).toBe(4);
+
+    // Eventos com ocupação diferente na mesma resposta exercitam o agrupamento.
+    const list = await request(app.getHttpServer()).get('/events').expect(200);
+    const seatsById = new Map<string, number>(
+      list.body.map((e: { id: string; availableSeats: number }) => [
+        e.id,
+        e.availableSeats,
+      ]),
+    );
+    expect(seatsById.get(busy.id)).toBe(4);
+    expect(seatsById.get(busier.id)).toBe(3);
+    // Sem inscrições, o evento não aparece na contagem e fica com a lotação inteira.
+    expect(seatsById.get(empty.id)).toBe(5);
+  });
+
+  it('ignores overdue reservations when counting seats', async () => {
+    const event = await createEvent({ capacity: 2 });
+    const first = await register(event.id, 'a@example.com');
+    await register(event.id, 'b@example.com');
+    await registrations.update(first.body.id, {
+      expiresAt: new Date(Date.now() - 1000),
+    });
+
+    const response = await request(app.getHttpServer())
+      .get(`/events/${event.id}`)
+      .expect(200);
+
+    expect(response.body.availableSeats).toBe(1);
   });
 
   it('answers 404 EVENT_NOT_FOUND for an unknown id', async () => {
