@@ -12,6 +12,7 @@ Os pagamentos são criados no gateway Juntos Se Faz, em ambiente de testes (stag
 - PostgreSQL 18 e a própria API em contêineres, com Docker Compose
 - TypeORM 1.1, com o esquema do banco criado por migrations
 - `class-validator` para validar a entrada
+- `helmet` para os cabeçalhos de segurança e o `ConsoleLogger` do Nest para os logs em JSON
 - `@nestjs/swagger` para o Swagger UI e `@nestjs/schedule` para a tarefa que expira reservas
 - Vitest e Supertest para os testes
 - oxlint e Prettier para lint e formatação
@@ -485,6 +486,18 @@ sequenceDiagram
     end
 ```
 
+## Logs e cabeçalhos de segurança
+
+A API escreve os logs em JSON na saída padrão, uma linha por evento, com `level`, `timestamp`, `context` e `message`. Cada requisição gera uma linha com contexto `HTTP` quando a resposta termina:
+
+```json
+{"level":"log","pid":1,"timestamp":1796425377119,"message":{"method":"GET","path":"/payments","statusCode":200,"durationMs":13},"context":"HTTP"}
+```
+
+Essa linha não traz query string, corpo nem cabeçalhos, porque eles podem ter o e-mail do participante ou a chave de acesso. As chamadas ao gateway geram linhas com contexto `GatewayClient`, como `create: HTTP 201`, também sem o token e sem o corpo da resposta. Erros inesperados saem com a pilha no log, e o cliente recebe só a mensagem genérica do `INTERNAL_ERROR`.
+
+O `helmet` põe cabeçalhos de segurança em toda resposta, entre eles `X-Content-Type-Options: nosniff`, `Content-Security-Policy` e `Strict-Transport-Security`. A diretiva `upgrade-insecure-requests` fica desligada: com ela, o Swagger UI acessado por http fora de `localhost` pediria os próprios arquivos por https e não carregaria.
+
 ## Formato de erro
 
 Toda resposta de erro tem o mesmo formato, produzido por um filtro global:
@@ -559,3 +572,4 @@ Do módulo de eventos em diante, o trabalho foi dividido em tarefas. Em cada tar
 | Fechamento: Swagger e README | A ferramenta removeu a rota de exemplo `GET /` e os testes dela, revisou os exemplos e as respostas de erro do Swagger, separou a montagem do documento OpenAPI em `src/openapi.ts`, escreveu um teste e2e sobre esse documento e escreveu este README. | O teste e2e lê o documento OpenAPI e confere as dez rotas, o resumo de cada uma, o conjunto exato de códigos de status de cada rota e um exemplo em toda resposta de erro. Com a API no ar, `/docs` e `/docs-json` responderam 200, com dez operações e sem a rota de exemplo. Para este README, a ferramenta rodou os comandos na ordem em que aparecem: `bun install`, `docker compose up -d`, `migration:run` (nenhuma pendente), a subida da API em outra porta, a conferência do token (200), os 8 passos do roteiro manual contra o staging real, com o resultado esperado em cada um, e os testes unitários (75) e e2e (89), todos passando. Ficaram de fora `cp .env.example .env`, porque o `.env` já existia, e `migration:revert`, que apagaria a tabela `payments` com os dados locais. Os seis diagramas Mermaid foram renderizados sem erro com o `mermaid-cli`. |
 | Docker da API | A ferramenta escreveu o `Dockerfile` (build em etapas: Bun instala as dependências e o Node compila e roda), o `.dockerignore`, o serviço `api` e o healthcheck do banco no `compose.yaml`, o glob de migrations do `src/database/data-source.ts`, que agora acha os `.js` compilados em `dist/`, e o `enableShutdownHooks` do `src/main.ts`. | A ferramenta subiu a imagem em um projeto do compose separado, com banco vazio: o contêiner aplicou as três migrations, `/docs` respondeu 200, um evento foi criado e um pagamento Pix real foi criado no staging de dentro do contêiner. O `docker compose stop` encerrou a API em 1 segundo. Os testes unitários e e2e continuaram passando. |
 | Histórico e filtros de pagamentos | A ferramenta escreveu a rota `GET /payments`, com os filtros `status`, `eventId`, `registrationId`, `createdFrom` e `createdTo` e a paginação por `limit` e `offset` (`src/payments/dto/list-payments-query.dto.ts`, `src/payments/dto/payment-list-response.dto.ts` e `PaymentsService.findAll`), a documentação no Swagger e o teste e2e `test/payment-history.e2e-spec.ts`. | O e2e cria um evento com um pagamento recusado e outro pendente e confere a ordem, cada filtro, a paginação com o total e o 400 para status desconhecido, `limit` acima de 100, `offset` negativo, ID que não é UUID, data inválida e parâmetro não declarado. O teste do OpenAPI passou a exigir a rota nova com os códigos 200 e 400, e a mensagem do exemplo de 400 no Swagger foi conferida contra a mensagem real do `class-validator`. |
+| Logs estruturados e cabeçalhos de segurança | A ferramenta ligou o `ConsoleLogger` do Nest em modo JSON, escreveu o middleware que registra cada requisição (`src/common/request-logger.middleware.ts`) e o teste unitário dele, e adicionou o `helmet` em `src/main.ts`, sem a diretiva `upgrade-insecure-requests`. | O teste unitário confere os campos da linha de log e que um cabeçalho com a chave de acesso não aparece nela. Com a API compilada no ar, a ferramenta conferiu as linhas JSON no terminal, os cabeçalhos `Content-Security-Policy` e `X-Content-Type-Options` na resposta de `/docs` e que o HTML do Swagger UI só carrega scripts do próprio servidor, o que a política permite. |
