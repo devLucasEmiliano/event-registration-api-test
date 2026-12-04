@@ -6,6 +6,8 @@ import { createOpenApiDocument } from './openapi.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  // No contêiner, o docker stop manda SIGTERM: fecha o banco e o agendador antes de sair.
+  app.enableShutdownHooks();
 
   SwaggerModule.setup('docs', app, () => createOpenApiDocument(app));
 
