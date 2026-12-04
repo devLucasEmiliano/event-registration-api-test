@@ -1,13 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { In, Repository } from 'typeorm';
-import { AppModule } from './../src/app.module.js';
 import { Event } from './../src/events/entities/event.entity.js';
 import { Registration } from './../src/registrations/entities/registration.entity.js';
+import { createTestApp } from './helpers/create-test-app.js';
 
 const validBody = {
   name: 'Workshop de NestJS',
@@ -33,12 +32,7 @@ describe('Events (e2e)', () => {
   }
 
   beforeAll(async () => {
-    const moduleFixture = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    await app.init();
+    ({ app } = await createTestApp());
     events = app.get(getRepositoryToken(Event));
     registrations = app.get(getRepositoryToken(Registration));
   });

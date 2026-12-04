@@ -1,10 +1,9 @@
 import { Body, Controller, Get, INestApplication, Post } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
 import { IsEmail } from 'class-validator';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
-import { AppModule } from './../src/app.module.js';
 import { DomainError } from './../src/common/errors/domain.error.js';
+import { createTestApp } from './helpers/create-test-app.js';
 
 class SampleDto {
   @IsEmail()
@@ -36,13 +35,7 @@ describe('Error format (e2e)', () => {
   let app: INestApplication<App>;
 
   beforeAll(async () => {
-    const moduleFixture = await Test.createTestingModule({
-      imports: [AppModule],
-      controllers: [SampleController],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    await app.init();
+    ({ app } = await createTestApp([SampleController]));
   });
 
   afterAll(async () => {

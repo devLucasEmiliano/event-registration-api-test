@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import { DomainError } from '../common/errors/domain.error.js';
@@ -10,6 +10,8 @@ import { Payment } from './entities/payment.entity.js';
 
 @Injectable()
 export class PaymentsService {
+  private readonly logger = new Logger(PaymentsService.name);
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly gateway: GatewayClient,
@@ -193,6 +195,36 @@ export class PaymentsService {
     payment.refund(now);
     await this.gateway.refund(payment.gatewayPaymentId);
     await manager.save(payment);
+  }
+
+  // Expira os pagamentos pendentes de inscrições já expiradas. Cada um tem a
+  // própria transação: uma falha deixa só aquele pendente, para a próxima
+  // execução tentar de novo, e não impede os outros.
+  async expireStale(): Promise<void> {
+    const stale = await this.payments.findBy({
+      status: 'pending',
+      registration: { status: 'expired' },
+    });
+    for (const { id, registrationId } of stale) {
+      try {
+        await this.dataSource.transaction(async (manager) => {
+          await this.lockRegistration(manager, registrationId);
+          // Relido com a trava: pode ter sido encerrado depois da busca acima.
+          const payment = await manager.findOneByOrFail(Payment, { id });
+          if (payment.status !== 'pending') {
+            return;
+          }
+          payment.expire();
+          // Sem ID, a cobrança ainda não existe no gateway: expira só aqui.
+          if (payment.gatewayPaymentId !== null) {
+            await this.gateway.expire(payment.gatewayPaymentId);
+          }
+          await manager.save(payment);
+        });
+      } catch (error) {
+        this.logger.error(`Failed to expire payment ${id}`, error);
+      }
+    }
   }
 
   // Toda operação sobre um pagamento começa por esta trava, que dura até o fim

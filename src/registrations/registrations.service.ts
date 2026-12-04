@@ -1,7 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, MoreThan, Repository } from 'typeorm';
+import { DataSource, LessThanOrEqual, MoreThan, Repository } from 'typeorm';
 import { DomainError } from '../common/errors/domain.error.js';
 import { Event } from '../events/entities/event.entity.js';
 import { EventsService } from '../events/events.service.js';
@@ -14,6 +14,8 @@ const CANCELLATION_DEADLINE_MS = 24 * 60 * 60_000;
 
 @Injectable()
 export class RegistrationsService {
+  private readonly logger = new Logger(RegistrationsService.name);
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly eventsService: EventsService,
@@ -149,5 +151,36 @@ export class RegistrationsService {
     });
     // Devolve o que ficou gravado, já com os pagamentos.
     return this.findOne(id);
+  }
+
+  // As consultas de vagas e de inscrição ativa já ignoram reservas vencidas;
+  // aqui só o status é atualizado. A inscrição expira numa transação e o
+  // pagamento em outra, então uma falha do gateway não segura a inscrição.
+  async expireOverdue(now: Date): Promise<void> {
+    const overdue = await this.registrations.findBy({
+      status: 'pending',
+      expiresAt: LessThanOrEqual(now),
+    });
+    for (const { id } of overdue) {
+      try {
+        await this.dataSource.transaction(async (manager) => {
+          const registration = await manager.findOne(Registration, {
+            where: { id },
+            lock: { mode: 'pessimistic_write' },
+          });
+          // Conferido de novo com a trava: pode ter sido confirmada ou
+          // cancelada depois da busca acima.
+          if (registration?.status !== 'pending') {
+            return;
+          }
+          registration.expire();
+          await manager.save(registration);
+        });
+      } catch (error) {
+        // Uma inscrição com problema não impede as outras.
+        this.logger.error(`Failed to expire registration ${id}`, error);
+      }
+    }
+    await this.paymentsService.expireStale();
   }
 }

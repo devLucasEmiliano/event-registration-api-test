@@ -90,11 +90,6 @@ describe('Payments (e2e)', () => {
     payments = app.get(getRepositoryToken(Payment));
   });
 
-  // Um teste que troca o retorno do gateway não vaza para o seguinte.
-  afterEach(() => {
-    vi.resetAllMocks();
-  });
-
   afterAll(async () => {
     // As chaves estrangeiras são RESTRICT: pagamentos, inscrições, eventos.
     if (createdRegistrationIds.length > 0) {

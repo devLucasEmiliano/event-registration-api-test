@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, Type } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { App } from 'supertest/types.js';
 import type { Mock } from 'vitest';
 import { AppModule } from '../../src/app.module.js';
 import { GatewayClient } from '../../src/gateway/gateway.client.js';
+import { RegistrationExpirationJob } from '../../src/registrations/registration-expiration.job.js';
 
 // Sobe a aplicação com um gateway falso: os testes nunca chamam o staging.
 // Toda chamada dá certo por padrão. Um teste troca o retorno com
-// mockRejectedValueOnce, e vi.resetAllMocks() devolve o padrão, porque a
-// implementação padrão é a passada para vi.fn.
-export async function createTestApp(): Promise<{
+// mockRejectedValueOnce, e o mockReset do vitest.config.e2e.ts devolve o
+// padrão antes de cada teste, porque a implementação padrão é a passada para
+// vi.fn. A tarefa agendada fica de fora, para não rodar no meio de um teste.
+export async function createTestApp(controllers: Type[] = []): Promise<{
   app: INestApplication<App>;
   gateway: Record<keyof GatewayClient, Mock>;
 }> {
@@ -31,9 +33,12 @@ export async function createTestApp(): Promise<{
 
   const moduleFixture = await Test.createTestingModule({
     imports: [AppModule],
+    controllers,
   })
     .overrideProvider(GatewayClient)
     .useValue(gateway)
+    .overrideProvider(RegistrationExpirationJob)
+    .useValue({})
     .compile();
 
   const app = moduleFixture.createNestApplication<INestApplication<App>>();
