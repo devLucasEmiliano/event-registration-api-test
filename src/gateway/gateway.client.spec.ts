@@ -77,4 +77,25 @@ describe('GatewayClient', () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
     expect(timeout).toHaveBeenCalledWith(TIMEOUT_MS);
   });
+
+  it.each([
+    ['approve', 'approved'],
+    ['decline', 'declined'],
+    ['cancel', 'cancelled'],
+    ['refund', 'refunded'],
+    ['expire', 'expired'],
+  ] as const)('posts %s for the payment', async (action, status) => {
+    fetchMock.mockResolvedValue(jsonResponse({ id: 'payments_a/b', status }));
+
+    await expect(client[action]('payments_a/b')).resolves.toBeUndefined();
+
+    const { url, init } = lastRequest();
+    expect(url).toBe(`${BASE_URL}/payments/payments_a%2Fb/${action}`);
+    expect(init.method).toBe('POST');
+    expect(init.headers).toEqual({
+      Authorization: `Bearer ${TOKEN}`,
+      'Content-Type': 'application/json',
+    });
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
 });

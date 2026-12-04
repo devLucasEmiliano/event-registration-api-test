@@ -31,6 +31,32 @@ export class GatewayClient {
     return { id: body.id as string, pixCode: body.pix_code as string };
   }
 
+  approve(gatewayPaymentId: string): Promise<void> {
+    return this.act(gatewayPaymentId, 'approve');
+  }
+
+  decline(gatewayPaymentId: string): Promise<void> {
+    return this.act(gatewayPaymentId, 'decline');
+  }
+
+  cancel(gatewayPaymentId: string): Promise<void> {
+    return this.act(gatewayPaymentId, 'cancel');
+  }
+
+  refund(gatewayPaymentId: string): Promise<void> {
+    return this.act(gatewayPaymentId, 'refund');
+  }
+
+  expire(gatewayPaymentId: string): Promise<void> {
+    return this.act(gatewayPaymentId, 'expire');
+  }
+
+  private async act(gatewayPaymentId: string, action: string): Promise<void> {
+    // O ID vem do gateway; codificado, não consegue mudar a rota chamada.
+    const id = encodeURIComponent(gatewayPaymentId);
+    await this.post(`/payments/${id}/${action}`, {});
+  }
+
   private async post(path: string, payload: object): Promise<GatewayBody> {
     const response = await fetch(`${this.baseUrl}${path}`, {
       method: 'POST',
