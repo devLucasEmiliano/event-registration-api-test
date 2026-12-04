@@ -37,9 +37,10 @@ docker compose up -d
 
 O banco fica em `localhost:5433`, com usuário `postgres`, senha `postgres` e banco `events`, os mesmos valores da `DATABASE_URL` do `.env.example`. A porta é a 5433 para não disputar a 5432 com um PostgreSQL que já esteja instalado na máquina. Os dados ficam em um volume do Docker e continuam lá depois de `docker compose down`. Para apagar o banco e começar do zero, use `docker compose down -v`.
 
-Depois inicie a API:
+Aplique as migrations e inicie a API:
 
 ```bash
+bun run typeorm migration:run -d src/database/data-source.ts
 bun run start:dev
 ```
 
@@ -57,7 +58,7 @@ bun run typeorm migration:run -d src/database/data-source.ts
 bun run typeorm migration:revert -d src/database/data-source.ts
 ```
 
-Ainda não há migrations. A primeira entra junto com a tabela de eventos.
+A primeira migration cria a tabela `events`. Rode `migration:run` depois de subir o banco e antes de iniciar a API.
 
 ## Variáveis de ambiente
 
