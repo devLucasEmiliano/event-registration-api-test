@@ -9,7 +9,7 @@ Os pagamentos são criados no gateway Juntos Se Faz, em ambiente de testes (stag
 - TypeScript e NestJS 12, em projeto ESM
 - Node.js 26 como runtime
 - Bun como gerenciador de pacotes
-- PostgreSQL 18, executado localmente via Docker Compose
+- PostgreSQL 18 e a própria API em contêineres, com Docker Compose
 - TypeORM 1.1, com o esquema do banco criado por migrations
 - `class-validator` para validar a entrada
 - `@nestjs/swagger` para o Swagger UI e `@nestjs/schedule` para a tarefa que expira reservas
@@ -18,31 +18,36 @@ Os pagamentos são criados no gateway Juntos Se Faz, em ambiente de testes (stag
 
 ## Como executar
 
-Pré-requisitos: Node.js 26, Bun e Docker.
+Pré-requisito: Docker. Para rodar a API fora do Docker ou rodar os testes, também Node.js 26 e Bun.
 
 ```bash
-bun install
 cp .env.example .env
 ```
 
 Abra o `.env` e preencha `GATEWAY_TOKEN` com o token de teste do Juntos Se Faz, que fica em "Minha conta" no site do gateway. Sem ele a API não sobe.
 
-Suba o PostgreSQL:
+### Com Docker
 
 ```bash
-docker compose up -d
+docker compose up -d --build
 ```
 
-O banco fica em `localhost:5433`, com usuário `postgres`, senha `postgres` e banco `events`, os mesmos valores da `DATABASE_URL` do `.env.example`. A porta é a 5433 para não disputar a 5432 com um PostgreSQL que já esteja instalado na máquina. Os dados ficam em um volume do Docker e continuam lá depois de `docker compose down`. Para apagar o banco e começar do zero, use `docker compose down -v`.
+O comando sobe o PostgreSQL e a API. Antes de iniciar, o contêiner da API aplica as migrations pendentes. A API fica em `http://localhost:3000` e o Swagger UI em `http://localhost:3000/docs`. Para ver os logs, use `docker compose logs -f api`, e para parar tudo, `docker compose down`.
 
-Aplique as migrations e inicie a API:
+Dentro do compose, a API lê o `.env` e troca só a `DATABASE_URL`, porque ali o banco é o serviço `db`, na porta 5432.
+
+### Sem Docker para a API
 
 ```bash
+bun install
+docker compose up -d db
 bun run typeorm migration:run -d src/database/data-source.ts
 bun run start
 ```
 
-A API sobe em `http://localhost:3000`. Ela precisa do banco no ar: com o PostgreSQL parado, tenta conectar dez vezes, por cerca de 30 segundos, e encerra com erro.
+O `docker compose up -d db` sobe só o banco. Ele fica em `localhost:5433`, com usuário `postgres`, senha `postgres` e banco `events`, os mesmos valores da `DATABASE_URL` do `.env.example`. A porta é a 5433 para não disputar a 5432 com um PostgreSQL que já esteja instalado na máquina. Os dados ficam em um volume do Docker e continuam lá depois de `docker compose down`. Para apagar o banco e começar do zero, use `docker compose down -v`.
+
+A API sobe em `http://localhost:3000`. Ela precisa do banco no ar: com o PostgreSQL parado, tenta conectar dez vezes, por cerca de 30 segundos, e encerra com erro. Se a API do Docker estiver rodando, pare-a antes com `docker compose stop api`, porque as duas usam a porta 3000.
 
 ### Variáveis de ambiente
 
@@ -139,7 +144,7 @@ Os testes unitários não usam banco nem rede. Eles cobrem a validação das var
 
 Os testes e2e sobem a aplicação inteira com o banco local e trocam o cliente do gateway por um falso, então nenhuma chamada vai ao staging. Eles precisam do banco no ar, das migrations aplicadas e do `.env` preenchido, porque a validação das variáveis roda na subida. Cada arquivo apaga no fim o que criou. Os e2e cobrem todos os endpoints com os erros de cada um, as falhas do gateway, a expiração de reservas, o documento OpenAPI e quatro casos de concorrência: cinco inscrições simultâneas para a última vaga, cinco pedidos de pagamento simultâneos para a mesma inscrição, aprovação e recusa ao mesmo tempo e cancelamento e aprovação ao mesmo tempo.
 
-Não rode os e2e com a API no ar. A tarefa de expiração da API usa o mesmo banco e pode mudar linhas que os testes criaram.
+Não rode os e2e com a API no ar, nem a do Docker (`docker compose stop api` para parar). A tarefa de expiração da API usa o mesmo banco e pode mudar linhas que os testes criaram.
 
 ## Regras de negócio
 
@@ -547,3 +552,4 @@ Do módulo de eventos em diante, o trabalho foi dividido em tarefas. Em cada tar
 | Cliente do gateway | A ferramenta conferiu na documentação oficial do Juntos Se Faz as seis chamadas que o projeto usa e escreveu o módulo `gateway`: o cliente HTTP com timeout, a conversão das falhas em `GATEWAY_TIMEOUT` e `GATEWAY_ERROR` e os testes unitários. | A ferramenta comparou as seis chamadas com a página da documentação oficial e não achou diferença. Os 17 testes unitários trocam o `fetch` por um falso e não usam a rede. Um deles prova que o token e o corpo da resposta do gateway não chegam à mensagem de erro nem ao log, e falha quando um vazamento é posto de propósito. Pelo cliente compilado, a ferramenta chamou o staging real: criou um pagamento Pix (201) e chamou `approve`, `decline`, `cancel`, `refund` e `expire` (200 em cada). Um token inválido deu `GATEWAY_ERROR` e um timeout de 1 ms deu `GATEWAY_TIMEOUT`. |
 | Pagamentos, cancelamento e expiração | A ferramenta escreveu a entidade `Payment` e a migration da tabela `payments`, a criação e a consulta de pagamento, a aprovação e a recusa, o cancelamento de inscrição com reembolso, a tarefa agendada que expira as reservas e os testes e2e de cada parte, com o gateway trocado por um falso. | A ferramenta rodou lint, build, os testes unitários (as 42 combinações de estado e transição do pagamento) e os e2e, e aplicou, desfez e aplicou de novo a migration. Os e2e de concorrência mostram que cinco pedidos de pagamento simultâneos criam um pagamento só, que aprovar e recusar ao mesmo tempo deixa um vencedor só e que cancelar e aprovar ao mesmo tempo termina em estado consistente. Cada um falha quando a proteção dele é removida de propósito. Com a API ligada ao staging real, a ferramenta seguiu os 8 passos do roteiro manual e viu o resultado esperado em cada um, inclusive `expire: HTTP 200` do gateway no passo 7 e o 502 com o pagamento `failed` no passo 8. |
 | Fechamento: Swagger e README | A ferramenta removeu a rota de exemplo `GET /` e os testes dela, revisou os exemplos e as respostas de erro do Swagger, separou a montagem do documento OpenAPI em `src/openapi.ts`, escreveu um teste e2e sobre esse documento e escreveu este README. | O teste e2e lê o documento OpenAPI e confere as dez rotas, o resumo de cada uma, o conjunto exato de códigos de status de cada rota e um exemplo em toda resposta de erro. Com a API no ar, `/docs` e `/docs-json` responderam 200, com dez operações e sem a rota de exemplo. Para este README, a ferramenta rodou os comandos na ordem em que aparecem: `bun install`, `docker compose up -d`, `migration:run` (nenhuma pendente), a subida da API em outra porta, a conferência do token (200), os 8 passos do roteiro manual contra o staging real, com o resultado esperado em cada um, e os testes unitários (75) e e2e (89), todos passando. Ficaram de fora `cp .env.example .env`, porque o `.env` já existia, e `migration:revert`, que apagaria a tabela `payments` com os dados locais. Os seis diagramas Mermaid foram renderizados sem erro com o `mermaid-cli`. |
+| Docker da API | A ferramenta escreveu o `Dockerfile` (build em etapas: Bun instala as dependências e o Node compila e roda), o `.dockerignore`, o serviço `api` e o healthcheck do banco no `compose.yaml`, o glob de migrations do `src/database/data-source.ts`, que agora acha os `.js` compilados em `dist/`, e o `enableShutdownHooks` do `src/main.ts`. | A ferramenta subiu a imagem em um projeto do compose separado, com banco vazio: o contêiner aplicou as três migrations, `/docs` respondeu 200, um evento foi criado e um pagamento Pix real foi criado no staging de dentro do contêiner. O `docker compose stop` encerrou a API em 1 segundo. Os testes unitários e e2e continuaram passando. |
