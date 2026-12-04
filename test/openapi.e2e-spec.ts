@@ -12,6 +12,7 @@ const expected: Record<string, number[]> = {
   'get /registrations/{id}': [200, 400, 404],
   'post /registrations/{id}/cancel': [200, 400, 404, 409, 502, 504],
   'post /registrations/{id}/payments': [201, 400, 404, 409, 502, 504],
+  'get /payments': [200, 400],
   'get /payments/{id}': [200, 400, 404],
   'post /payments/{id}/approve': [200, 400, 404, 409, 502, 504],
   'post /payments/{id}/decline': [200, 400, 404, 409, 502, 504],
@@ -39,7 +40,7 @@ describe('OpenAPI document (e2e)', () => {
     await app.close();
   });
 
-  it('documents exactly the ten routes', () => {
+  it('documents exactly the expected routes', () => {
     expect([...operations.keys()].sort()).toEqual(Object.keys(expected).sort());
   });
 

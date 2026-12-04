@@ -5,6 +5,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
 } from '@nestjs/common';
 import {
   ApiBadGatewayResponse,
@@ -19,10 +20,12 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { ErrorResponseDto } from '../common/dto/error-response.dto.js';
+import { ListPaymentsQueryDto } from './dto/list-payments-query.dto.js';
+import { PaymentListResponseDto } from './dto/payment-list-response.dto.js';
 import { PaymentResponseDto } from './dto/payment-response.dto.js';
 import { PaymentsService } from './payments.service.js';
 
-// Base dos exemplos de resposta de aprovação e recusa.
+// Base dos exemplos de resposta do histórico, da aprovação e da recusa.
 const paymentExample = {
   id: '5b1d9c3e-7f2a-4e8b-a6d0-2c4f8e1b9a73',
   registrationId: '8a6e0804-2bd0-4672-b79d-d97027f9071a',
@@ -143,6 +146,52 @@ export class PaymentsController {
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<PaymentResponseDto> {
     return PaymentResponseDto.fromEntity(await this.paymentsService.create(id));
+  }
+
+  @Get('payments')
+  @ApiOperation({
+    summary: 'Lista o histórico de pagamentos',
+    description:
+      'Devolve os pagamentos gravados no banco da API, do mais recente para o mais antigo, com filtros opcionais e paginação por `limit` e `offset`. Os filtros se combinam: cada um que for informado restringe o resultado.',
+  })
+  @ApiOkResponse({
+    description: 'Página do histórico, com o total sem paginação.',
+    type: PaymentListResponseDto,
+    example: {
+      items: [paymentExample],
+      total: 1,
+      limit: 20,
+      offset: 0,
+    },
+  })
+  @ApiBadRequestResponse({
+    description:
+      'Filtro inválido ou não declarado. `details` lista os parâmetros recusados.',
+    type: ErrorResponseDto,
+    example: {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Dados inválidos.',
+      details: [
+        {
+          field: 'status',
+          messages: [
+            'status must be one of the following values: pending, approved, declined, failed, expired, cancelled, refunded',
+          ],
+        },
+      ],
+    },
+  })
+  async findAll(
+    @Query() query: ListPaymentsQueryDto,
+  ): Promise<PaymentListResponseDto> {
+    const [payments, total] = await this.paymentsService.findAll(query);
+    return {
+      items: payments.map((payment) => PaymentResponseDto.fromEntity(payment)),
+      total,
+      limit: query.limit,
+      offset: query.offset,
+    };
   }
 
   @Get('payments/:id')

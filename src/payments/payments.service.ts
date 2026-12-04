@@ -6,6 +6,7 @@ import { Event } from '../events/entities/event.entity.js';
 import { GatewayClient } from '../gateway/gateway.client.js';
 import { GatewayError } from '../gateway/gateway.errors.js';
 import { Registration } from '../registrations/entities/registration.entity.js';
+import type { ListPaymentsQueryDto } from './dto/list-payments-query.dto.js';
 import { Payment } from './entities/payment.entity.js';
 
 @Injectable()
@@ -25,6 +26,44 @@ export class PaymentsService {
       throw new DomainError('PAYMENT_NOT_FOUND', 'Pagamento não encontrado.');
     }
     return payment;
+  }
+
+  // Histórico: do mais recente para o mais antigo. O id desempata pagamentos
+  // criados no mesmo instante, para a paginação não repetir nem pular linhas.
+  async findAll(query: ListPaymentsQueryDto): Promise<[Payment[], number]> {
+    const qb = this.payments
+      .createQueryBuilder('payment')
+      .orderBy('payment.createdAt', 'DESC')
+      .addOrderBy('payment.id', 'DESC')
+      .limit(query.limit)
+      .offset(query.offset);
+
+    if (query.status) {
+      qb.andWhere('payment.status = :status', { status: query.status });
+    }
+    if (query.registrationId) {
+      qb.andWhere('payment.registrationId = :registrationId', {
+        registrationId: query.registrationId,
+      });
+    }
+    if (query.eventId) {
+      qb.innerJoin('payment.registration', 'registration').andWhere(
+        'registration.eventId = :eventId',
+        { eventId: query.eventId },
+      );
+    }
+    if (query.createdFrom) {
+      qb.andWhere('payment.createdAt >= :createdFrom', {
+        createdFrom: query.createdFrom,
+      });
+    }
+    if (query.createdTo) {
+      qb.andWhere('payment.createdAt < :createdTo', {
+        createdTo: query.createdTo,
+      });
+    }
+
+    return qb.getManyAndCount();
   }
 
   // Duas etapas: o pagamento é gravado antes da chamada ao gateway, para que
