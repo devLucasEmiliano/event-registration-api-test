@@ -71,7 +71,11 @@ export class EventsController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Consulta um evento' })
+  @ApiOperation({
+    summary: 'Consulta um evento',
+    description:
+      'Devolve o evento com as vagas disponíveis no momento (`availableSeats`).',
+  })
   @ApiParam({ name: 'id', format: 'uuid', description: 'ID do evento.' })
   @ApiOkResponse({ description: 'Evento encontrado.', type: EventResponseDto })
   @ApiBadRequestResponse({
