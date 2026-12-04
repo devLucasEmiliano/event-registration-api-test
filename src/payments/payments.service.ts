@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { DomainError } from '../common/errors/domain.error.js';
 import { Event } from '../events/entities/event.entity.js';
 import { GatewayClient } from '../gateway/gateway.client.js';
@@ -29,18 +29,9 @@ export class PaymentsService {
   // uma falha do gateway também fique registrada.
   async create(registrationId: string): Promise<Payment> {
     const payment = await this.dataSource.transaction(async (manager) => {
-      // Trava a inscrição até o fim da transação. Pedidos simultâneos para a
-      // mesma inscrição esperam aqui e depois enxergam o pagamento pendente.
-      const registration = await manager.findOne(Registration, {
-        where: { id: registrationId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!registration) {
-        throw new DomainError(
-          'REGISTRATION_NOT_FOUND',
-          'Inscrição não encontrada.',
-        );
-      }
+      // Pedidos simultâneos para a mesma inscrição esperam aqui e depois
+      // enxergam o pagamento pendente.
+      const registration = await this.lockRegistration(manager, registrationId);
       const event = await manager.findOneByOrFail(Event, {
         id: registration.eventId,
       });
@@ -90,20 +81,47 @@ export class PaymentsService {
         throw error;
       }
       payment.fail(error.code);
-      // Só vira failed se ninguém encerrou o pagamento nesse meio-tempo.
-      await this.payments.update(
-        { id: payment.id, status: 'pending' },
-        { status: payment.status, failureReason: payment.failureReason },
-      );
+      await this.dataSource.transaction(async (manager) => {
+        await this.lockRegistration(manager, payment.registrationId);
+        // Só vira failed se ninguém encerrou o pagamento nesse meio-tempo.
+        await manager.update(
+          Payment,
+          { id: payment.id, status: 'pending' },
+          { status: payment.status, failureReason: payment.failureReason },
+        );
+      });
       throw error;
     }
-    // Filtra só pelo id: só esta etapa grava essas duas colunas, então não
-    // desfaz um cancelamento, e o ID da cobrança no gateway nunca se perde.
-    await this.payments.update(payment.id, {
-      gatewayPaymentId: payment.gatewayPaymentId,
-      pixCode: payment.pixCode,
+    await this.dataSource.transaction(async (manager) => {
+      await this.lockRegistration(manager, payment.registrationId);
+      // Filtra só pelo id: só esta etapa grava essas duas colunas, então não
+      // desfaz um cancelamento, e o ID da cobrança no gateway nunca se perde.
+      await manager.update(Payment, payment.id, {
+        gatewayPaymentId: payment.gatewayPaymentId,
+        pixCode: payment.pixCode,
+      });
     });
     // Devolve o que está gravado: o status pode ter mudado durante a chamada.
     return this.findOne(payment.id);
+  }
+
+  // Toda operação sobre um pagamento começa por esta trava, que dura até o fim
+  // da transação. Assim duas operações na mesma inscrição nunca se cruzam, e
+  // quem relê o pagamento depois dela não desfaz a gravação de outra.
+  private async lockRegistration(
+    manager: EntityManager,
+    id: string,
+  ): Promise<Registration> {
+    const registration = await manager.findOne(Registration, {
+      where: { id },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!registration) {
+      throw new DomainError(
+        'REGISTRATION_NOT_FOUND',
+        'Inscrição não encontrada.',
+      );
+    }
+    return registration;
   }
 }
