@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { DomainError, ERROR_STATUS } from '../errors/domain.error.js';
 
 interface ErrorBody {
   statusCode: number;
@@ -29,6 +30,15 @@ export class HttpErrorFilter implements ExceptionFilter {
   }
 
   private toBody(exception: unknown): ErrorBody {
+    if (exception instanceof DomainError) {
+      return {
+        statusCode: ERROR_STATUS[exception.code],
+        code: exception.code,
+        message: exception.message,
+        details: [],
+      };
+    }
+
     if (!(exception instanceof HttpException)) {
       //O Cliente recebe uma mensagem generica.
       this.logger.error(exception);

@@ -4,6 +4,7 @@ import { IsEmail } from 'class-validator';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
+import { DomainError } from './../src/common/errors/domain.error.js';
 
 class SampleDto {
   @IsEmail()
@@ -20,6 +21,14 @@ class SampleController {
   @Get('boom')
   boom() {
     throw new Error('secret database detail');
+  }
+
+  @Get('sold-out')
+  soldOut() {
+    throw new DomainError(
+      'EVENT_SOLD_OUT',
+      'Não há vagas disponíveis para este evento.',
+    );
   }
 }
 
@@ -83,5 +92,18 @@ describe('Error format (e2e)', () => {
 
     expect(response.body.code).toBe('INTERNAL_ERROR');
     expect(JSON.stringify(response.body)).not.toContain('secret');
+  });
+
+  it('answers a DomainError with its mapped status and the standard body', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/sample/sold-out')
+      .expect(409);
+
+    expect(response.body).toEqual({
+      statusCode: 409,
+      code: 'EVENT_SOLD_OUT',
+      message: 'Não há vagas disponíveis para este evento.',
+      details: [],
+    });
   });
 });
