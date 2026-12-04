@@ -105,6 +105,32 @@ export class PaymentsService {
     return this.findOne(payment.id);
   }
 
+  // A chamada ao gateway fica dentro da transação: se ela falhar, nada é
+  // gravado.
+  async approve(id: string): Promise<Payment> {
+    const { registrationId } = await this.findOne(id);
+    return this.dataSource.transaction(async (manager) => {
+      const registration = await this.lockRegistration(manager, registrationId);
+      // Relido com a trava: o pagamento lido acima pode já ter mudado.
+      const payment = await manager.findOneByOrFail(Payment, { id });
+
+      const now = new Date();
+      // O pagamento é conferido antes da inscrição: numa segunda aprovação, a
+      // inscrição já está confirmed, mas o erro certo é PAYMENT_NOT_PENDING.
+      payment.approve(now);
+      if (payment.gatewayPaymentId === null) {
+        throw new DomainError(
+          'PAYMENT_NOT_PENDING',
+          'O pagamento ainda não foi registrado no gateway.',
+        );
+      }
+      registration.confirm(now);
+      await this.gateway.approve(payment.gatewayPaymentId);
+      await manager.save(registration);
+      return manager.save(payment);
+    });
+  }
+
   // Toda operação sobre um pagamento começa por esta trava, que dura até o fim
   // da transação. Assim duas operações na mesma inscrição nunca se cruzam, e
   // quem relê o pagamento depois dela não desfaz a gravação de outra.

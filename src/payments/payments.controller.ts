@@ -1,4 +1,11 @@
-import { Controller, Get, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+} from '@nestjs/common';
 import {
   ApiBadGatewayResponse,
   ApiBadRequestResponse,
@@ -14,6 +21,21 @@ import {
 import { ErrorResponseDto } from '../common/dto/error-response.dto.js';
 import { PaymentResponseDto } from './dto/payment-response.dto.js';
 import { PaymentsService } from './payments.service.js';
+
+// Base dos exemplos de resposta de aprovação e recusa.
+const paymentExample = {
+  id: '5b1d9c3e-7f2a-4e8b-a6d0-2c4f8e1b9a73',
+  registrationId: '8a6e0804-2bd0-4672-b79d-d97027f9071a',
+  amountCents: 15000,
+  method: 'pix',
+  status: 'pending',
+  gatewayPaymentId: 'payments_0123456789abcdef',
+  pixCode: 'SIMULATED_PIX_NOT_PAYABLE_payments_0123456789abcdef',
+  failureReason: null,
+  paidAt: null,
+  refundedAt: null,
+  createdAt: '2026-12-10T12:05:00.000Z',
+};
 
 @ApiTags('Payments')
 // Sem prefixo: as rotas ficam em /registrations/:id/payments e /payments/:id.
@@ -159,6 +181,107 @@ export class PaymentsController {
   ): Promise<PaymentResponseDto> {
     return PaymentResponseDto.fromEntity(
       await this.paymentsService.findOne(id),
+    );
+  }
+
+  @Post('payments/:id/approve')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Aprova um pagamento pendente',
+    description:
+      'Faz o papel da notificação de pagamento aprovado que um gateway real enviaria, porque no staging não há pagador nem webhook. A requisição não tem corpo. A API chama a aprovação no gateway Juntos Se Faz e, se ele responder com sucesso, grava o pagamento como `approved` e a inscrição como `confirmed`, na mesma transação. O pagamento precisa estar `pending` e já registrado no gateway, e a reserva da inscrição precisa estar no prazo. Se o gateway falhar ou não responder a tempo, nada muda.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'ID do pagamento.' })
+  @ApiOkResponse({
+    description: 'Pagamento aprovado e inscrição confirmada.',
+    type: PaymentResponseDto,
+    example: {
+      ...paymentExample,
+      status: 'approved',
+      paidAt: '2026-12-10T12:08:00.000Z',
+    },
+  })
+  @ApiBadRequestResponse({
+    description: 'O ID informado não é um UUID.',
+    type: ErrorResponseDto,
+    example: {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Validation failed (uuid is expected)',
+      details: [],
+    },
+  })
+  @ApiNotFoundResponse({
+    description: 'Não existe pagamento com esse ID.',
+    type: ErrorResponseDto,
+    example: {
+      statusCode: 404,
+      code: 'PAYMENT_NOT_FOUND',
+      message: 'Pagamento não encontrado.',
+      details: [],
+    },
+  })
+  @ApiConflictResponse({
+    description:
+      'O pagamento não pode ser aprovado: não está pendente ou ainda não foi registrado no gateway, a inscrição não está pendente ou a reserva venceu.',
+    type: ErrorResponseDto,
+    examples: {
+      PAYMENT_NOT_PENDING: {
+        summary: 'Pagamento não está pendente',
+        value: {
+          statusCode: 409,
+          code: 'PAYMENT_NOT_PENDING',
+          message: 'O pagamento não está pendente.',
+          details: [],
+        },
+      },
+      REGISTRATION_NOT_PENDING: {
+        summary: 'Inscrição não está pendente',
+        value: {
+          statusCode: 409,
+          code: 'REGISTRATION_NOT_PENDING',
+          message: 'A inscrição não está pendente.',
+          details: [],
+        },
+      },
+      RESERVATION_EXPIRED: {
+        summary: 'Reserva vencida',
+        value: {
+          statusCode: 409,
+          code: 'RESERVATION_EXPIRED',
+          message: 'O prazo da reserva venceu.',
+          details: [],
+        },
+      },
+    },
+  })
+  @ApiBadGatewayResponse({
+    description:
+      'O gateway recusou a chamada ou respondeu com erro. Nada é gravado.',
+    type: ErrorResponseDto,
+    example: {
+      statusCode: 502,
+      code: 'GATEWAY_ERROR',
+      message: 'Falha na comunicação com o gateway de pagamento.',
+      details: [],
+    },
+  })
+  @ApiGatewayTimeoutResponse({
+    description:
+      'O gateway não respondeu dentro de `GATEWAY_TIMEOUT_MS`. Nada é gravado.',
+    type: ErrorResponseDto,
+    example: {
+      statusCode: 504,
+      code: 'GATEWAY_TIMEOUT',
+      message: 'O gateway de pagamento não respondeu a tempo.',
+      details: [],
+    },
+  })
+  async approve(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<PaymentResponseDto> {
+    return PaymentResponseDto.fromEntity(
+      await this.paymentsService.approve(id),
     );
   }
 }

@@ -53,6 +53,32 @@ describe('Payments (e2e)', () => {
     );
   }
 
+  // Inscrição nova com um pagamento pendente já registrado no gateway.
+  async function createPayment() {
+    const registration = await createRegistration();
+    const payment = await pay(registration.id).expect(201);
+    return {
+      registration,
+      payment: payment.body as { id: string; gatewayPaymentId: string },
+    };
+  }
+
+  // Pagamento pendente cuja criação no gateway ainda não terminou.
+  function insertPaymentWithoutGatewayId(registrationId: string) {
+    return payments.save(
+      payments.create({
+        registrationId,
+        amountCents: 4990,
+        status: 'pending',
+        gatewayPaymentId: null,
+      }),
+    );
+  }
+
+  function approve(paymentId: string) {
+    return request(app.getHttpServer()).post(`/payments/${paymentId}/approve`);
+  }
+
   beforeAll(async () => {
     ({ app, gateway } = await createTestApp());
     events = app.get(getRepositoryToken(Event));
@@ -402,6 +428,142 @@ describe('Payments (e2e)', () => {
         }),
         second.body,
       ]);
+    });
+  });
+
+  describe('POST /payments/:id/approve', () => {
+    it('approves the payment and confirms the registration', async () => {
+      const { registration, payment } = await createPayment();
+
+      const response = await approve(payment.id).expect(200);
+
+      expect(response.body).toEqual({
+        ...payment,
+        status: 'approved',
+        paidAt: expect.any(String),
+      });
+      expect(gateway.approve).toHaveBeenCalledExactlyOnceWith(
+        payment.gatewayPaymentId,
+      );
+      expect(
+        await registrations.findOneByOrFail({ id: registration.id }),
+      ).toMatchObject({
+        status: 'confirmed',
+        confirmedAt: new Date(response.body.paidAt),
+      });
+    });
+
+    it('answers 409 PAYMENT_NOT_PENDING on a second approval', async () => {
+      const { payment } = await createPayment();
+      await approve(payment.id).expect(200);
+
+      const response = await approve(payment.id).expect(409);
+
+      expect(response.body).toEqual({
+        statusCode: 409,
+        code: 'PAYMENT_NOT_PENDING',
+        message: 'O pagamento não está pendente.',
+        details: [],
+      });
+      expect(gateway.approve).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers 409 PAYMENT_NOT_PENDING for a payment without gateway id', async () => {
+      const registration = await createRegistration();
+      const payment = await insertPaymentWithoutGatewayId(registration.id);
+
+      const response = await approve(payment.id).expect(409);
+
+      expect(response.body).toEqual({
+        statusCode: 409,
+        code: 'PAYMENT_NOT_PENDING',
+        message: 'O pagamento ainda não foi registrado no gateway.',
+        details: [],
+      });
+      expect(gateway.approve).not.toHaveBeenCalled();
+      expect(await payments.findOneByOrFail({ id: payment.id })).toMatchObject({
+        status: 'pending',
+      });
+    });
+
+    it('answers 409 RESERVATION_EXPIRED for an overdue reservation', async () => {
+      const { registration, payment } = await createPayment();
+      await registrations.update(registration.id, {
+        expiresAt: new Date(Date.now() - 1000),
+      });
+
+      const response = await approve(payment.id).expect(409);
+
+      expect(response.body).toEqual({
+        statusCode: 409,
+        code: 'RESERVATION_EXPIRED',
+        message: 'O prazo da reserva venceu.',
+        details: [],
+      });
+      expect(gateway.approve).not.toHaveBeenCalled();
+      expect(await payments.findOneByOrFail({ id: payment.id })).toMatchObject({
+        status: 'pending',
+      });
+    });
+
+    it('changes nothing when the gateway fails', async () => {
+      const { registration, payment } = await createPayment();
+      gateway.approve.mockRejectedValueOnce(
+        new GatewayError(
+          'GATEWAY_ERROR',
+          'Falha na comunicação com o gateway de pagamento.',
+        ),
+      );
+
+      const response = await approve(payment.id).expect(502);
+
+      expect(response.body).toEqual({
+        statusCode: 502,
+        code: 'GATEWAY_ERROR',
+        message: 'Falha na comunicação com o gateway de pagamento.',
+        details: [],
+      });
+      expect(await payments.findOneByOrFail({ id: payment.id })).toMatchObject({
+        status: 'pending',
+        paidAt: null,
+      });
+      expect(
+        await registrations.findOneByOrFail({ id: registration.id }),
+      ).toMatchObject({ status: 'pending', confirmedAt: null });
+    });
+
+    it('answers 404 PAYMENT_NOT_FOUND', async () => {
+      const response = await approve(randomUUID()).expect(404);
+
+      expect(response.body).toEqual({
+        statusCode: 404,
+        code: 'PAYMENT_NOT_FOUND',
+        message: 'Pagamento não encontrado.',
+        details: [],
+      });
+    });
+
+    it('keeps the seat and the email of a confirmed registration', async () => {
+      const { registration, payment } = await createPayment();
+      await approve(payment.id).expect(200);
+      // O prazo da reserva só vale para inscrição pendente.
+      await registrations.update(registration.id, {
+        expiresAt: new Date(Date.now() - 1000),
+      });
+
+      const event = await request(app.getHttpServer())
+        .get(`/events/${registration.eventId}`)
+        .expect(200);
+      expect(event.body.availableSeats).toBe(eventBody.capacity - 1);
+
+      const response = await request(app.getHttpServer())
+        .post(`/events/${registration.eventId}/registrations`)
+        .send({
+          participantName: 'Ana Souza',
+          participantEmail: 'ana@example.com',
+        })
+        .expect(409);
+      expect(response.body.code).toBe('REGISTRATION_ALREADY_EXISTS');
     });
   });
 });
