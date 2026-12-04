@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { CreateEventDto } from './dto/create-event.dto.js';
@@ -13,5 +13,20 @@ export class EventsService {
 
   create(dto: CreateEventDto): Promise<Event> {
     return this.events.save(this.events.create(dto));
+  }
+
+  findAll(): Promise<Event[]> {
+    return this.events.find({ order: { startsAt: 'ASC' } });
+  }
+
+  async findOne(id: string): Promise<Event> {
+    const event = await this.events.findOneBy({ id });
+    if (!event) {
+      throw new NotFoundException({
+        code: 'EVENT_NOT_FOUND',
+        message: 'Evento não encontrado.',
+      });
+    }
+    return event;
   }
 }

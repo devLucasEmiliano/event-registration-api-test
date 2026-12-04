@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -92,5 +93,49 @@ describe('Events (e2e)', () => {
     expect(
       response.body.details.map((d: { field: string }) => d.field).sort(),
     ).toEqual(['capacity', 'priceCents', 'startsAt']);
+  });
+
+  it('lists events ordered by start date', async () => {
+    const later = await createEvent({ startsAt: '2099-03-01T12:00:00.000Z' });
+    const sooner = await createEvent({ startsAt: '2099-02-01T12:00:00.000Z' });
+
+    const response = await request(app.getHttpServer())
+      .get('/events')
+      .expect(200);
+
+    const ids = response.body.map((event: { id: string }) => event.id);
+    expect(ids.indexOf(sooner.id)).toBeGreaterThanOrEqual(0);
+    expect(ids.indexOf(sooner.id)).toBeLessThan(ids.indexOf(later.id));
+  });
+
+  it('gets an event by id', async () => {
+    const created = await createEvent();
+
+    const response = await request(app.getHttpServer())
+      .get(`/events/${created.id}`)
+      .expect(200);
+
+    expect(response.body).toEqual(created);
+  });
+
+  it('answers 404 EVENT_NOT_FOUND for an unknown id', async () => {
+    const response = await request(app.getHttpServer())
+      .get(`/events/${randomUUID()}`)
+      .expect(404);
+
+    expect(response.body).toEqual({
+      statusCode: 404,
+      code: 'EVENT_NOT_FOUND',
+      message: 'Evento não encontrado.',
+      details: [],
+    });
+  });
+
+  it('answers 400 for an id that is not a UUID', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/events/abc')
+      .expect(400);
+
+    expect(response.body.code).toBe('VALIDATION_ERROR');
   });
 });
