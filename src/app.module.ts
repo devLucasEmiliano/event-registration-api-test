@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { EventsModule } from './events/events.module.js';
+import { PaymentsModule } from './payments/payments.module.js';
 import { RegistrationsModule } from './registrations/registrations.module.js';
 import { validate } from './config/env.validation.js';
 import { APP_FILTER, APP_PIPE } from '@nestjs/core';
@@ -24,6 +25,7 @@ import { validationPipe } from './common/validation.pipe.js';
     }),
     EventsModule,
     RegistrationsModule,
+    PaymentsModule,
   ],
   controllers: [AppController],
   providers: [

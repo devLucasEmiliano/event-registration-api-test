@@ -1,0 +1,299 @@
+import { randomUUID } from 'node:crypto';
+import { INestApplication } from '@nestjs/common';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import request from 'supertest';
+import { App } from 'supertest/types.js';
+import { DataSource, In, Repository } from 'typeorm';
+import type { Mock } from 'vitest';
+import { Event } from './../src/events/entities/event.entity.js';
+import { GatewayClient } from './../src/gateway/gateway.client.js';
+import { GatewayError } from './../src/gateway/gateway.errors.js';
+import { Payment } from './../src/payments/entities/payment.entity.js';
+import { Registration } from './../src/registrations/entities/registration.entity.js';
+import { createTestApp } from './helpers/create-test-app.js';
+
+const eventBody = {
+  name: 'Workshop de NestJS',
+  startsAt: '2099-01-15T19:00:00.000Z',
+  capacity: 30,
+  priceCents: 4990,
+};
+
+describe('Payments (e2e)', () => {
+  let app: INestApplication<App>;
+  let gateway: Record<keyof GatewayClient, Mock>;
+  let events: Repository<Event>;
+  let registrations: Repository<Registration>;
+  let payments: Repository<Payment>;
+  // Os testes usam o banco local, então apagam o que criaram.
+  const createdEventIds: string[] = [];
+  const createdRegistrationIds: string[] = [];
+
+  // Cada teste ganha um evento novo com uma inscrição pendente.
+  async function createRegistration() {
+    const event = await request(app.getHttpServer())
+      .post('/events')
+      .send(eventBody)
+      .expect(201);
+    createdEventIds.push(event.body.id);
+    const registration = await request(app.getHttpServer())
+      .post(`/events/${event.body.id}/registrations`)
+      .send({
+        participantName: 'Ana Souza',
+        participantEmail: 'ana@example.com',
+      })
+      .expect(201);
+    createdRegistrationIds.push(registration.body.id);
+    return registration.body as { id: string; eventId: string };
+  }
+
+  function pay(registrationId: string) {
+    return request(app.getHttpServer()).post(
+      `/registrations/${registrationId}/payments`,
+    );
+  }
+
+  beforeAll(async () => {
+    ({ app, gateway } = await createTestApp());
+    events = app.get(getRepositoryToken(Event));
+    registrations = app.get(getRepositoryToken(Registration));
+    payments = app.get(getRepositoryToken(Payment));
+  });
+
+  // Um teste que troca o retorno do gateway não vaza para o seguinte.
+  afterEach(() => {
+    vi.resetAllMocks();
+  });
+
+  afterAll(async () => {
+    // As chaves estrangeiras são RESTRICT: pagamentos, inscrições, eventos.
+    if (createdRegistrationIds.length > 0) {
+      await payments.delete({ registrationId: In(createdRegistrationIds) });
+      await registrations.delete(createdRegistrationIds);
+    }
+    if (createdEventIds.length > 0) {
+      await events.delete(createdEventIds);
+    }
+    await app.close();
+  });
+
+  describe('POST /registrations/:id/payments', () => {
+    it('creates a pending pix payment with the registration price', async () => {
+      const registration = await createRegistration();
+      // O evento fica mais caro depois da inscrição: vale o preço gravado nela.
+      await events.update(registration.eventId, { priceCents: 9990 });
+
+      const response = await pay(registration.id).expect(201);
+
+      const created = await gateway.createPixPayment.mock.results[0].value;
+      expect(response.body).toEqual({
+        id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+        registrationId: registration.id,
+        amountCents: 4990,
+        method: 'pix',
+        status: 'pending',
+        gatewayPaymentId: created.id,
+        pixCode: created.pixCode,
+        failureReason: null,
+        paidAt: null,
+        refundedAt: null,
+        createdAt: expect.any(String),
+      });
+      expect(
+        await payments.findOneByOrFail({ id: response.body.id }),
+      ).toMatchObject({
+        status: 'pending',
+        amountCents: 4990,
+        gatewayPaymentId: created.id,
+        pixCode: created.pixCode,
+      });
+    });
+
+    it('sends the amount and our payment id as reference to the gateway', async () => {
+      const registration = await createRegistration();
+
+      const response = await pay(registration.id).expect(201);
+
+      expect(gateway.createPixPayment).toHaveBeenCalledExactlyOnceWith({
+        amountCents: 4990,
+        reference: response.body.id,
+      });
+    });
+
+    it('answers 400 for a registration id that is not a UUID', async () => {
+      const response = await pay('abc').expect(400);
+
+      expect(response.body.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('answers 404 REGISTRATION_NOT_FOUND', async () => {
+      const response = await pay(randomUUID()).expect(404);
+
+      expect(response.body).toEqual({
+        statusCode: 404,
+        code: 'REGISTRATION_NOT_FOUND',
+        message: 'Inscrição não encontrada.',
+        details: [],
+      });
+      expect(gateway.createPixPayment).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 PAYMENT_ALREADY_PENDING on a second request', async () => {
+      const registration = await createRegistration();
+      await pay(registration.id).expect(201);
+
+      const response = await pay(registration.id).expect(409);
+
+      expect(response.body).toEqual({
+        statusCode: 409,
+        code: 'PAYMENT_ALREADY_PENDING',
+        message: 'A inscrição já tem um pagamento pendente.',
+        details: [],
+      });
+      expect(gateway.createPixPayment).toHaveBeenCalledTimes(1);
+      expect(await payments.countBy({ registrationId: registration.id })).toBe(
+        1,
+      );
+    });
+
+    it('answers 409 RESERVATION_EXPIRED for an overdue reservation', async () => {
+      const registration = await createRegistration();
+      await registrations.update(registration.id, {
+        expiresAt: new Date(Date.now() - 1000),
+      });
+
+      const response = await pay(registration.id).expect(409);
+
+      expect(response.body).toEqual({
+        statusCode: 409,
+        code: 'RESERVATION_EXPIRED',
+        message: 'O prazo da reserva venceu.',
+        details: [],
+      });
+      expect(gateway.createPixPayment).not.toHaveBeenCalled();
+      expect(await payments.countBy({ registrationId: registration.id })).toBe(
+        0,
+      );
+    });
+
+    it('answers 409 REGISTRATION_NOT_PENDING for a cancelled registration', async () => {
+      const registration = await createRegistration();
+      // Ainda não há rota de cancelamento, então grava direto.
+      await registrations.update(registration.id, {
+        status: 'cancelled',
+        cancelledAt: new Date(),
+      });
+
+      const response = await pay(registration.id).expect(409);
+
+      expect(response.body).toEqual({
+        statusCode: 409,
+        code: 'REGISTRATION_NOT_PENDING',
+        message: 'A inscrição não está pendente.',
+        details: [],
+      });
+      expect(gateway.createPixPayment).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 EVENT_ALREADY_STARTED', async () => {
+      const registration = await createRegistration();
+      // Pela API não dá para mover o evento para o passado, então grava direto.
+      await events.update(registration.eventId, {
+        startsAt: new Date(Date.now() - 60_000),
+      });
+
+      const response = await pay(registration.id).expect(409);
+
+      expect(response.body).toEqual({
+        statusCode: 409,
+        code: 'EVENT_ALREADY_STARTED',
+        message: 'O evento já começou.',
+        details: [],
+      });
+      expect(gateway.createPixPayment).not.toHaveBeenCalled();
+    });
+
+    it('answers 502 and stores the payment as failed when the gateway fails', async () => {
+      const registration = await createRegistration();
+      gateway.createPixPayment.mockRejectedValueOnce(
+        new GatewayError(
+          'GATEWAY_ERROR',
+          'Falha na comunicação com o gateway de pagamento.',
+        ),
+      );
+
+      const response = await pay(registration.id).expect(502);
+
+      expect(response.body).toEqual({
+        statusCode: 502,
+        code: 'GATEWAY_ERROR',
+        message: 'Falha na comunicação com o gateway de pagamento.',
+        details: [],
+      });
+      expect(
+        await payments.findBy({ registrationId: registration.id }),
+      ).toEqual([
+        expect.objectContaining({
+          status: 'failed',
+          failureReason: 'GATEWAY_ERROR',
+          gatewayPaymentId: null,
+          pixCode: null,
+        }),
+      ]);
+      expect(
+        await registrations.findOneByOrFail({ id: registration.id }),
+      ).toMatchObject({ status: 'pending' });
+      // Regra 4: a tentativa com falha não impede uma nova.
+      await pay(registration.id).expect(201);
+    });
+
+    it('answers 504 and stores GATEWAY_TIMEOUT when the gateway times out', async () => {
+      const registration = await createRegistration();
+      gateway.createPixPayment.mockRejectedValueOnce(
+        new GatewayError(
+          'GATEWAY_TIMEOUT',
+          'O gateway de pagamento não respondeu a tempo.',
+        ),
+      );
+
+      const response = await pay(registration.id).expect(504);
+
+      expect(response.body).toEqual({
+        statusCode: 504,
+        code: 'GATEWAY_TIMEOUT',
+        message: 'O gateway de pagamento não respondeu a tempo.',
+        details: [],
+      });
+      expect(
+        await payments.findBy({ registrationId: registration.id }),
+      ).toEqual([
+        expect.objectContaining({
+          status: 'failed',
+          failureReason: 'GATEWAY_TIMEOUT',
+        }),
+      ]);
+    });
+
+    it('creates a single payment for five concurrent requests', async () => {
+      const registration = await createRegistration();
+      // Abre cinco conexões antes. Sem isso, a primeira requisição termina
+      // enquanto as outras ainda conectam ao banco, e a corrida nunca acontece.
+      await Promise.all(
+        [1, 2, 3, 4, 5].map(() => app.get(DataSource).query('SELECT 1')),
+      );
+
+      const responses = await Promise.all(
+        [1, 2, 3, 4, 5].map(() => pay(registration.id)),
+      );
+
+      const statuses = responses.map((r) => r.status).sort((a, b) => a - b);
+      expect(statuses).toEqual([201, 409, 409, 409, 409]);
+      for (const response of responses.filter((r) => r.status === 409)) {
+        expect(response.body.code).toBe('PAYMENT_ALREADY_PENDING');
+      }
+      expect(await payments.countBy({ registrationId: registration.id })).toBe(
+        1,
+      );
+    });
+  });
+});
