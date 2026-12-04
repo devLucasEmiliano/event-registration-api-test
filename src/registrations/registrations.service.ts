@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DataSource, MoreThan } from 'typeorm';
+import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, MoreThan, Repository } from 'typeorm';
 import { DomainError } from '../common/errors/domain.error.js';
 import { Event } from '../events/entities/event.entity.js';
 import { EventsService } from '../events/events.service.js';
@@ -13,7 +14,20 @@ export class RegistrationsService {
     private readonly dataSource: DataSource,
     private readonly eventsService: EventsService,
     private readonly config: ConfigService,
+    @InjectRepository(Registration)
+    private readonly registrations: Repository<Registration>,
   ) {}
+
+  async findOne(id: string): Promise<Registration> {
+    const registration = await this.registrations.findOneBy({ id });
+    if (!registration) {
+      throw new DomainError(
+        'REGISTRATION_NOT_FOUND',
+        'Inscrição não encontrada.',
+      );
+    }
+    return registration;
+  }
 
   create(eventId: string, dto: CreateRegistrationDto): Promise<Registration> {
     return this.dataSource.transaction(async (manager) => {

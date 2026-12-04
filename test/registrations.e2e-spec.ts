@@ -195,6 +195,38 @@ describe('Registrations (e2e)', () => {
     await register(event.id, 'carla@example.com').expect(201);
   });
 
+  it('gets a registration by id', async () => {
+    const event = await createEvent();
+    const created = await register(event.id, 'ana@example.com').expect(201);
+
+    const response = await request(app.getHttpServer())
+      .get(`/registrations/${created.body.id}`)
+      .expect(200);
+
+    expect(response.body).toEqual(created.body);
+  });
+
+  it('answers 404 REGISTRATION_NOT_FOUND for an unknown id', async () => {
+    const response = await request(app.getHttpServer())
+      .get(`/registrations/${randomUUID()}`)
+      .expect(404);
+
+    expect(response.body).toEqual({
+      statusCode: 404,
+      code: 'REGISTRATION_NOT_FOUND',
+      message: 'Inscrição não encontrada.',
+      details: [],
+    });
+  });
+
+  it('answers 400 for a registration id that is not a UUID', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/registrations/abc')
+      .expect(400);
+
+    expect(response.body.code).toBe('VALIDATION_ERROR');
+  });
+
   it('gives the last seat to one of five concurrent requests', async () => {
     const event = await createEvent({ capacity: 1 });
     // Abre cinco conexões antes. Sem isso, a primeira requisição termina

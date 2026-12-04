@@ -1,9 +1,17 @@
-import { Body, Controller, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+} from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiNotFoundResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiParam,
   ApiTags,
@@ -110,6 +118,45 @@ export class RegistrationsController {
   ): Promise<RegistrationResponseDto> {
     return RegistrationResponseDto.fromEntity(
       await this.registrationsService.create(eventId, dto),
+    );
+  }
+
+  @Get('registrations/:id')
+  @ApiOperation({
+    summary: 'Consulta uma inscrição',
+    description:
+      'Devolve a inscrição com o status atual, o valor a pagar e o prazo da reserva.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'ID da inscrição.' })
+  @ApiOkResponse({
+    description: 'Inscrição encontrada.',
+    type: RegistrationResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'O ID informado não é um UUID.',
+    type: ErrorResponseDto,
+    example: {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Validation failed (uuid is expected)',
+      details: [],
+    },
+  })
+  @ApiNotFoundResponse({
+    description: 'Não existe inscrição com esse ID.',
+    type: ErrorResponseDto,
+    example: {
+      statusCode: 404,
+      code: 'REGISTRATION_NOT_FOUND',
+      message: 'Inscrição não encontrada.',
+      details: [],
+    },
+  })
+  async findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<RegistrationResponseDto> {
+    return RegistrationResponseDto.fromEntity(
+      await this.registrationsService.findOne(id),
     );
   }
 }
