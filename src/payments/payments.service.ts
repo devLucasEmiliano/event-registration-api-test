@@ -153,6 +153,48 @@ export class PaymentsService {
     });
   }
 
+  // As duas operações abaixo rodam na transação de quem já travou a inscrição:
+  // o pagamento é lido e gravado com esse manager, depois da trava.
+  async cancelPending(
+    registrationId: string,
+    manager: EntityManager,
+  ): Promise<void> {
+    const payment = await manager.findOneBy(Payment, {
+      registrationId,
+      status: 'pending',
+    });
+    if (!payment) {
+      return;
+    }
+    payment.cancel();
+    // Sem ID, a cobrança ainda não existe no gateway: cancela só aqui.
+    if (payment.gatewayPaymentId !== null) {
+      await this.gateway.cancel(payment.gatewayPaymentId);
+    }
+    await manager.save(payment);
+  }
+
+  async refundApproved(
+    registrationId: string,
+    now: Date,
+    manager: EntityManager,
+  ): Promise<void> {
+    const payment = await manager.findOneBy(Payment, {
+      registrationId,
+      status: 'approved',
+    });
+    // approve exige o ID do gateway, então um pagamento aprovado sempre o tem.
+    if (!payment?.gatewayPaymentId) {
+      throw new DomainError(
+        'PAYMENT_NOT_APPROVED',
+        'A inscrição não tem pagamento aprovado.',
+      );
+    }
+    payment.refund(now);
+    await this.gateway.refund(payment.gatewayPaymentId);
+    await manager.save(payment);
+  }
+
   // Toda operação sobre um pagamento começa por esta trava, que dura até o fim
   // da transação. Assim duas operações na mesma inscrição nunca se cruzam, e
   // quem relê o pagamento depois dela não desfaz a gravação de outra.
