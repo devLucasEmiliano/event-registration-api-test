@@ -6,7 +6,7 @@ O objetivo é criar e consultar pagamentos integrados ao gateway Juntos Se Faz, 
 
 ## Estado atual
 
-O repositório tem a estrutura inicial do NestJS, com uma rota de exemplo (`GET /`) e os testes dela, a configuração por variáveis de ambiente e a conexão com o PostgreSQL local pelo TypeORM, com a CLI de migrations configurada. A validação de entrada e o formato único de erro (`statusCode`, `code`, `message` e `details`) já valem para toda a API. O Swagger UI está em `/docs` e por enquanto lista só a rota de exemplo. O banco ainda não tem tabelas. Faltam os módulos de eventos, inscrições e pagamentos e a integração com o gateway. A documentação de cada parte entra neste README junto com o código.
+O repositório tem a estrutura inicial do NestJS, com uma rota de exemplo (`GET /`) e os testes dela, a configuração por variáveis de ambiente e a conexão com o PostgreSQL local pelo TypeORM, com a CLI de migrations configurada. A validação de entrada e o formato único de erro (`statusCode`, `code`, `message` e `details`) já valem para toda a API. O Swagger UI está em `/docs` e lista a rota de exemplo e os endpoints de eventos (`POST /events`, `GET /events` e `GET /events/:id`). A tabela `events` é criada pela primeira migration. Faltam os módulos de inscrições e pagamentos e a integração com o gateway. A documentação de cada parte entra neste README junto com o código.
 
 ## Tecnologias
 
@@ -89,7 +89,7 @@ Com a API no ar, o Swagger UI fica em `http://localhost:3000/docs` e o documento
 
 ### Testes automatizados
 
-Os testes e2e sobem a aplicação inteira, então precisam do banco no ar (`docker compose up -d`). Os unitários não usam o banco.
+Os testes e2e sobem a aplicação inteira, então precisam do banco no ar (`docker compose up -d`) e das migrations aplicadas. Os unitários não usam o banco.
 
 ```bash
 # testes unitários
@@ -112,3 +112,4 @@ Uso o Claude Code, da Anthropic. A estrutura inicial do projeto veio do `nest ne
 | Conexão com o banco e migrations | Passo a passo e explicação da configuração do TypeORM (`TypeOrmModule.forRootAsync`, `src/database/data-source.ts` e o script `typeorm`), que escrevi à mão. Antes, a ferramenta testou a CLI de migrations em ESM no Node 26 em uma pasta descartável, e depois conferiu cada passo meu. Também redigiu o trecho deste README sobre migrations. | Subi a API e vi a conexão no log, rodei lint, build e os testes unitários e e2e, e criei, apliquei e desfiz uma migration vazia pela CLI. Com o banco parado, a API encerra com erro depois de dez tentativas. |
 | Validação de entrada e formato de erro | A ferramenta propôs o código do filtro global de erros (`src/common/filters/http-error.filter.ts`) e da configuração do `ValidationPipe` (`src/common/validation.pipe.ts`), depois de testá-lo em uma cópia descartável do projeto, e explicou cada parte. Digitei os dois arquivos à mão. A ferramenta escreveu o teste e2e (`test/errors.e2e-spec.ts`) e o registro dos dois no `AppModule`. | Rodei lint, build e os testes. Os e2e cobrem corpo inválido (400 com a lista de campos), campo não declarado (400), rota inexistente (404) e erro inesperado (500, sem expor a mensagem interna). |
 | Swagger UI | A ferramenta consultou a documentação atual do `@nestjs/swagger`, propôs o trecho do `src/main.ts` que serve a UI em `/docs` e explicou cada linha. Eu editei o arquivo e fiz o commit. A ferramenta também redigiu o trecho deste README sobre o Swagger. | Com a API no ar, a ferramenta chamou `/docs` e `/docs-json`: os dois responderam 200, e o JSON traz o título da API e a rota de exemplo. Lint, formatação e os testes unitários e e2e passaram. |
+| Módulo de eventos | A entidade `Event` e a migration da tabela `events` foram digitadas por mim. A ferramenta escreveu os DTOs, o service, o controller, o módulo e os testes e2e (`test/events.e2e-spec.ts`), depois de testar o código em uma cópia descartável do projeto. | Rodei lint, build, os testes unitários e os e2e. A migration foi aplicada, desfeita e aplicada de novo. Os e2e cobrem criação (201), campos inválidos ou ausentes (400), listagem ordenada por início, consulta por ID, ID desconhecido (404) e ID que não é UUID (400). |
