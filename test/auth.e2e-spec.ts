@@ -98,6 +98,22 @@ describe('API keys (e2e)', () => {
     },
   );
 
+  it('forbids the client key from listing the payment history', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/payments')
+      .set('X-API-Key', clientKey)
+      .expect(403);
+
+    expect(res.body.code).toBe('ADMIN_KEY_REQUIRED');
+  });
+
+  it('lets the admin key list the payment history', async () => {
+    await request(app.getHttpServer())
+      .get('/payments')
+      .set('X-API-Key', adminKey)
+      .expect(200);
+  });
+
   it('lets the admin key reach approve, which then answers 404', async () => {
     const res = await request(app.getHttpServer())
       .post(`/payments/${randomUUID()}/approve`)

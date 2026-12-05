@@ -13,7 +13,7 @@ const expected: Record<string, number[]> = {
   'get /registrations/{id}': [200, 400, 401, 404],
   'post /registrations/{id}/cancel': [200, 400, 401, 404, 409, 502, 504],
   'post /registrations/{id}/payments': [201, 400, 401, 404, 409, 502, 504],
-  'get /payments': [200, 400, 401],
+  'get /payments': [200, 400, 401, 403],
   'get /payments/{id}': [200, 400, 401, 404],
   'post /payments/{id}/approve': [200, 400, 401, 403, 404, 409, 502, 504],
   'post /payments/{id}/decline': [200, 400, 401, 403, 404, 409, 502, 504],

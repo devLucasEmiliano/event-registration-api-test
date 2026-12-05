@@ -151,6 +151,8 @@ export class PaymentsController {
   }
 
   @Get('payments')
+  // O histórico mostra os pagamentos de todos os participantes.
+  @AdminOnly()
   @ApiOperation({
     summary: 'Lista o histórico de pagamentos',
     description:

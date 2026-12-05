@@ -15,7 +15,7 @@ export function createOpenApiDocument(app: INestApplication): OpenAPIObject {
         in: 'header',
         name: 'X-API-Key',
         description:
-          'Chave de acesso: `ADMIN_API_KEY` pode tudo; `CLIENT_API_KEY` não cria evento nem aprova ou recusa pagamento.',
+          'Chave de acesso: `ADMIN_API_KEY` pode tudo; `CLIENT_API_KEY` não cria evento, não lista o histórico de pagamentos e não aprova nem recusa pagamento.',
       },
       API_KEY_SCHEME,
     )
