@@ -1,0 +1,30 @@
+$kind: http-request
+description: Usa a variável clientKey.
+url: "{{baseUrl}}/events"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "Evento",
+      "startsAt": "2099-01-15T19:00:00Z",
+      "capacity": 1,
+      "priceCents": 15000
+    }
+auth:
+  type: apikey
+  credentials:
+    key: X-API-Key
+    value: "{{clientKey}}"
+    in: header
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('403 ADMIN_KEY_REQUIRED', () => {
+        pm.response.to.have.status(403);
+        pm.expect(pm.response.json().code).to.eql('ADMIN_KEY_REQUIRED');
+      });
+    language: text/javascript
+order: 3000

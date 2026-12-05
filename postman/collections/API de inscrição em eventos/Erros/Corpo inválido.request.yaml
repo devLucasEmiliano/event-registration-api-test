@@ -1,0 +1,25 @@
+$kind: http-request
+url: "{{baseUrl}}/events"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "Evento",
+      "startsAt": "2099-01-15T19:00:00Z",
+      "capacity": 0,
+      "priceCents": -1
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('400 VALIDATION_ERROR listando os campos', () => {
+        pm.response.to.have.status(400);
+        const body = pm.response.json();
+        pm.expect(body.code).to.eql('VALIDATION_ERROR');
+        pm.expect(body.details.map((d) => d.field)).to.include.members(['capacity', 'priceCents']);
+      });
+    language: text/javascript
+order: 4000

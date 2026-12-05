@@ -1,0 +1,17 @@
+$kind: http-request
+url: "{{baseUrl}}/payments?eventId={{eventId}}"
+method: GET
+queryParams:
+  eventId: "{{eventId}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('200 com os dois pagamentos, o mais recente primeiro', () => {
+        pm.response.to.have.status(200);
+        const body = pm.response.json();
+        pm.expect(body.total).to.eql(2);
+        pm.expect(body.items[0].status).to.eql('approved');
+        pm.expect(body.items[1].status).to.eql('declined');
+      });
+    language: text/javascript
+order: 10000

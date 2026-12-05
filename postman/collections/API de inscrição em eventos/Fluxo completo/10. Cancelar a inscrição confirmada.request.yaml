@@ -1,0 +1,12 @@
+$kind: http-request
+url: "{{baseUrl}}/registrations/{{registrationId}}/cancel"
+method: POST
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('200 com a inscrição cancelada', () => {
+        pm.response.to.have.status(200);
+        pm.expect(pm.response.json().status).to.eql('cancelled');
+      });
+    language: text/javascript
+order: 11000

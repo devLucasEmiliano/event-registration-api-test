@@ -1,0 +1,30 @@
+$kind: http-request
+url: "{{baseUrl}}/events"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "Workshop de NestJS",
+      "startsAt": "{{startsAt}}",
+      "capacity": 1,
+      "priceCents": 15000
+    }
+scripts:
+  - type: beforeRequest
+    code: |-
+      // Início daqui a 7 dias: o passo 9 cancela uma inscrição confirmada, o que só vale até 24 horas antes.
+      pm.collectionVariables.set('startsAt', new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString());
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test('201 com uma vaga livre', () => {
+        pm.response.to.have.status(201);
+        const body = pm.response.json();
+        pm.expect(body.availableSeats).to.eql(1);
+        pm.collectionVariables.set('eventId', body.id);
+      });
+    language: text/javascript
+order: 1000

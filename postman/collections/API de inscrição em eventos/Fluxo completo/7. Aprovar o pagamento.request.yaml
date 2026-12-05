@@ -1,0 +1,14 @@
+$kind: http-request
+url: "{{baseUrl}}/payments/{{paymentId}}/approve"
+method: POST
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('200 com o pagamento aprovado', () => {
+        pm.response.to.have.status(200);
+        const body = pm.response.json();
+        pm.expect(body.status).to.eql('approved');
+        pm.expect(body.paidAt).to.be.a('string');
+      });
+    language: text/javascript
+order: 8000

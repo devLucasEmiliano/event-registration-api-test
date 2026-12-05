@@ -1,0 +1,12 @@
+$kind: http-request
+url: "{{baseUrl}}/payments/{{paymentId}}/decline"
+method: POST
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('200 com o pagamento recusado', () => {
+        pm.response.to.have.status(200);
+        pm.expect(pm.response.json().status).to.eql('declined');
+      });
+    language: text/javascript
+order: 6000

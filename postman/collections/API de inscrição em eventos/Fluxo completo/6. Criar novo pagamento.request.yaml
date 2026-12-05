@@ -1,0 +1,12 @@
+$kind: http-request
+url: "{{baseUrl}}/registrations/{{registrationId}}/payments"
+method: POST
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('201: a inscrição aceita nova tentativa', () => {
+        pm.response.to.have.status(201);
+        pm.collectionVariables.set('paymentId', pm.response.json().id);
+      });
+    language: text/javascript
+order: 7000

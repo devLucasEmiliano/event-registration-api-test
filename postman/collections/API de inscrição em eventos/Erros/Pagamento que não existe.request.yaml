@@ -1,0 +1,12 @@
+$kind: http-request
+url: "{{baseUrl}}/payments/00000000-0000-4000-8000-000000000000"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('404 PAYMENT_NOT_FOUND', () => {
+        pm.response.to.have.status(404);
+        pm.expect(pm.response.json().code).to.eql('PAYMENT_NOT_FOUND');
+      });
+    language: text/javascript
+order: 6000

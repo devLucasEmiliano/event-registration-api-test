@@ -1,0 +1,42 @@
+$kind: collection
+description: Roteiro de teste da API. Antes de rodar, preencha as variáveis da coleção `apiKey` (com a ADMIN_API_KEY do .env) e `clientKey` (com a CLIENT_API_KEY). A pasta "Fluxo completo" precisa rodar em ordem, porque cada passo guarda os IDs que o seguinte usa. Os pagamentos chamam o staging real do Juntos Se Faz.
+variables:
+  - key: baseUrl
+    value: http://localhost:3000
+    disabled: false
+    secret: false
+  - key: apiKey
+    value: ""
+    disabled: false
+    secret: false
+  - key: clientKey
+    value: ""
+    disabled: false
+    secret: false
+  - key: startsAt
+    value: ""
+    disabled: false
+    secret: false
+  - key: eventId
+    value: ""
+    disabled: false
+    secret: false
+  - key: registrationId
+    value: ""
+    disabled: false
+    secret: false
+  - key: paymentId
+    value: ""
+    disabled: false
+    secret: false
+  - key: auth_secret_019o
+    secret: true
+    disabled: false
+auth:
+  - id: ca3407fe-6bf1-408f-b92a-b00cd79427a9
+    type: apikey
+    name: apikey auth
+    credentials:
+      key: X-API-Key
+      value: "{{apiKey}}"
+      in: header

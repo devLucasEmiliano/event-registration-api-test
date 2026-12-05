@@ -1,0 +1,23 @@
+$kind: http-request
+url: "{{baseUrl}}/events/{{eventId}}/registrations"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "participantName": "Ana Souza",
+      "participantEmail": "ana@example.com"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('201 com a inscrição pendente', () => {
+        pm.response.to.have.status(201);
+        const body = pm.response.json();
+        pm.expect(body.status).to.eql('pending');
+        pm.collectionVariables.set('registrationId', body.id);
+      });
+    language: text/javascript
+order: 2000

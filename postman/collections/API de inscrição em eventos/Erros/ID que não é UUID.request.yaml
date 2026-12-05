@@ -1,0 +1,12 @@
+$kind: http-request
+url: "{{baseUrl}}/payments/123"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('400 VALIDATION_ERROR', () => {
+        pm.response.to.have.status(400);
+        pm.expect(pm.response.json().code).to.eql('VALIDATION_ERROR');
+      });
+    language: text/javascript
+order: 5000

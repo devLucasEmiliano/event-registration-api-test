@@ -1,0 +1,14 @@
+$kind: http-request
+url: "{{baseUrl}}/events"
+method: GET
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('401 INVALID_API_KEY', () => {
+        pm.response.to.have.status(401);
+        pm.expect(pm.response.json().code).to.eql('INVALID_API_KEY');
+      });
+    language: text/javascript
+order: 1000

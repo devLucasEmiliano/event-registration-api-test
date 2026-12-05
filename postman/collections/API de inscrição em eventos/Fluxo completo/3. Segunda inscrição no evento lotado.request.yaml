@@ -1,0 +1,21 @@
+$kind: http-request
+url: "{{baseUrl}}/events/{{eventId}}/registrations"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "participantName": "Bruno Lima",
+      "participantEmail": "bruno@example.com"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('409 EVENT_SOLD_OUT', () => {
+        pm.response.to.have.status(409);
+        pm.expect(pm.response.json().code).to.eql('EVENT_SOLD_OUT');
+      });
+    language: text/javascript
+order: 3000
