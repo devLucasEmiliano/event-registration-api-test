@@ -94,6 +94,20 @@ bun run typeorm migration:revert -d src/database/data-source.ts
 
 Com a API no ar, o Swagger UI fica em `http://localhost:3000/docs` e o documento OpenAPI em `http://localhost:3000/docs-json`. Os dois abrem sem chave. Antes de chamar um endpoint, clique em "Authorize", cole a `ADMIN_API_KEY` do seu `.env` e confirme: o Swagger manda a chave no cabeçalho `X-API-Key` de cada chamada e a guarda mesmo se a página for recarregada. Depois abra o endpoint, clique em "Try it out" e em "Execute". Valores de dinheiro vão em centavos (`15000` é R$ 150,00) e datas em ISO 8601.
 
+### Pelo Postman
+
+A coleção `postman/event-registration-api.postman_collection.json` roda o roteiro abaixo inteiro, com scripts que guardam os IDs entre as requisições e conferem cada resposta. Ela também tem uma pasta com os erros principais (401, 403, 400 e 404).
+
+1. No Postman, clique em "Import" e escolha o arquivo.
+2. Abra a coleção, vá à aba "Variables" e preencha o "Current value" de `apiKey` com a `ADMIN_API_KEY` e o de `clientKey` com a `CLIENT_API_KEY`. O "Current value" fica só na sua máquina e não é sincronizado com a nuvem do Postman.
+3. Clique em "Run" na coleção. A pasta "Fluxo completo" precisa rodar em ordem.
+
+Pela linha de comando, a mesma coleção roda com o newman:
+
+```bash
+npx newman run postman/event-registration-api.postman_collection.json --env-var "apiKey=<ADMIN_API_KEY>" --env-var "clientKey=<CLIENT_API_KEY>"
+```
+
 ### Roteiro de teste manual
 
 Este roteiro passa pelo fluxo inteiro no Swagger UI, com chamadas reais ao staging do gateway. Comece clicando em "Authorize" e colando a `ADMIN_API_KEY`.
@@ -594,3 +608,4 @@ Do módulo de eventos em diante, o trabalho foi dividido em tarefas. Em cada tar
 | Logs estruturados e cabeçalhos de segurança | A ferramenta ligou o `ConsoleLogger` do Nest em modo JSON, escreveu o middleware que registra cada requisição (`src/common/request-logger.middleware.ts`) e o teste unitário dele, e adicionou o `helmet` em `src/main.ts`, sem a diretiva `upgrade-insecure-requests`. | O teste unitário confere os campos da linha de log e que um cabeçalho com a chave de acesso não aparece nela. Com a API compilada no ar, a ferramenta conferiu as linhas JSON no terminal, os cabeçalhos `Content-Security-Policy` e `X-Content-Type-Options` na resposta de `/docs` e que o HTML do Swagger UI só carrega scripts do próprio servidor, o que a política permite. |
 | Autenticação e autorização | A ferramenta escreveu o guard global das chaves de acesso (`src/common/auth/api-key.guard.ts`), os decorators `@ApiKeyAuth()` e `@AdminOnly()`, que também documentam o 401 e o 403 no Swagger, o esquema `X-API-Key` no documento OpenAPI, a validação das duas chaves na subida e os testes. Antes, consultou o guia oficial de autenticação do NestJS e optou por um guard próprio em vez de `@nestjs/authentication`, pelo motivo descrito em "Decisões e alternativas descartadas". | O e2e `test/auth.e2e-spec.ts` sobe a API com o guard e confere o 401 sem chave e com chave errada, o 403 da chave cliente em criar evento, listar o histórico, aprovar e recusar, e o acesso da chave admin. O teste do OpenAPI passou a exigir o esquema de segurança em todas as rotas e os códigos 401 e 403. Os testes unitários da configuração cobrem chave curta e chaves iguais. Com a API compilada no ar, a ferramenta repetiu as chamadas com `curl`, conferiu que as chaves não aparecem no log e renderizou o Swagger UI no Chrome headless: a página carregou com o botão Authorize e as 11 rotas. |
 | Teste do zero | A ferramenta clonou o repositório do GitHub em uma pasta nova e seguiu só este README. | Pelo Docker: `cp .env.example .env`, preenchimento do token e das chaves e `docker compose up -d --build`. O contêiner aplicou as migrations em um banco vazio, `/docs` respondeu 200 e o fluxo principal rodou contra o staging real: evento criado, inscrição feita, pagamento criado e aprovado no gateway, inscrição `confirmed` e o pagamento no histórico. Sem Docker para a API, no mesmo clone: `bun install`, `migration:run`, build, testes unitários (78) e e2e (109), todos passando. O token e as chaves não aparecem em nenhum commit do histórico. |
+| Coleção do Postman | A ferramenta gerou a coleção `postman/event-registration-api.postman_collection.json`, com o roteiro de teste em 12 passos e 6 casos de erro, cada um com um script que confere a resposta. | A ferramenta rodou a coleção com o newman contra a API do Docker ligada ao staging real: 18 requisições e 18 verificações, nenhuma falha. |
