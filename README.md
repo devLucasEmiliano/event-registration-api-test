@@ -2,7 +2,7 @@
 
 API HTTP para inscrição paga em eventos como workshops, cursos e encontros. O participante se inscreve, a vaga fica reservada por um prazo e a inscrição é confirmada quando o pagamento Pix é aprovado.
 
-Os pagamentos são criados no gateway Juntos Se Faz, em ambiente de testes (staging). Cada pagamento da API corresponde a uma transação no gateway. O projeto é a minha entrega do desafio técnico para a vaga de Desenvolvedor Back-end Júnior. Ele roda localmente e não tem versão hospedada.
+Os pagamentos são criados no gateway Juntos Se Faz, em ambiente de testes (staging). Cada pagamento da API corresponde a uma transação no gateway. O projeto é a minha entrega do desafio técnico para a vaga de Desenvolvedor Back-end Júnior. O objetivo é criar e consultar transações de pagamento com uma integração real ao gateway de testes, guardando no banco o estado de cada pagamento e tratando as falhas da integração. Ele roda localmente e não tem versão hospedada.
 
 ## Tecnologias
 
@@ -94,6 +94,8 @@ bun run typeorm migration:revert -d src/database/data-source.ts
 
 Com a API no ar, o Swagger UI fica em `http://localhost:3000/docs` e o documento OpenAPI em `http://localhost:3000/docs-json`. Os dois abrem sem chave. Antes de chamar um endpoint, clique em "Authorize", cole a `ADMIN_API_KEY` do seu `.env` e confirme: o Swagger manda a chave no cabeçalho `X-API-Key` de cada chamada e a guarda mesmo se a página for recarregada. Depois abra o endpoint, clique em "Try it out" e em "Execute". Valores de dinheiro vão em centavos (`15000` é R$ 150,00) e datas em ISO 8601.
 
+As rotas aparecem em três grupos: `Events`, `Registrations` e `Payments`. O Swagger fica sempre ligado, porque o desafio pede o Swagger UI acessível. Em uma API de produção ele ficaria desligado ou atrás de login.
+
 ### Pelo Postman
 
 A coleção `postman/event-registration-api.postman_collection.json` roda o roteiro abaixo inteiro, com scripts que guardam os IDs entre as requisições e conferem cada resposta. Ela também tem uma pasta com os erros principais (401, 403, 400 e 404).
@@ -107,6 +109,8 @@ Pela linha de comando, a mesma coleção roda com o newman:
 ```bash
 npx newman run postman/event-registration-api.postman_collection.json --env-var "apiKey=<ADMIN_API_KEY>" --env-var "clientKey=<CLIENT_API_KEY>"
 ```
+
+A pasta `postman/collections/` guarda a mesma coleção no formato YAML da visão local (Local View) do Postman, com um arquivo por requisição, e o `.postman/resources.yaml` registra essa pasta no Postman. Nenhum dos dois formatos guarda as chaves: `apiKey` e `clientKey` ficam vazias no repositório.
 
 ### Roteiro de teste manual
 
@@ -279,13 +283,15 @@ src/
 ├── openapi.ts              # monta o documento OpenAPI
 ├── app.module.ts           # módulo raiz: configuração, banco, agendador, pipe e filtro globais
 ├── config/                 # validação das variáveis de ambiente
-├── common/                 # DomainError, filtro global de erros, ValidationPipe e DTO de erro
+├── common/                 # DomainError, filtro global de erros, ValidationPipe, DTO de erro,
+│                           # guard das chaves de acesso e log de requisições
 ├── database/               # data source da CLI e migrations
 ├── events/                 # controller, service, entidade e DTOs
 ├── registrations/          # controller, service, entidade, DTOs e tarefa de expiração
 ├── payments/               # controller, service, entidade e DTOs
 └── gateway/                # cliente HTTP do Juntos Se Faz e seus erros
 test/                       # testes e2e
+postman/                    # coleção do Postman com o roteiro de teste
 ```
 
 Os testes unitários ficam ao lado do código, em arquivos `*.spec.ts`.
@@ -342,6 +348,7 @@ erDiagram
 - Datas são `timestamptz`, e a API recebe e devolve ISO 8601.
 - Os estados ficam em colunas de texto com restrição `CHECK` listando os valores válidos. Lotação, preço e valor também têm `CHECK`.
 - `registrations.price_cents` é uma cópia do preço do evento no momento da inscrição.
+- Podem ficar vazios `confirmed_at`, `cancelled_at`, `gateway_payment_id`, `pix_code`, `failure_reason`, `paid_at` e `refunded_at`, que só são preenchidos quando o estado correspondente acontece. As outras colunas são obrigatórias.
 - Há índices em `registrations (event_id, status)`, `payments (registration_id)` e `payments (status)`. Um índice único parcial em `payments (registration_id) WHERE status = 'pending'` garante no banco a regra de um pagamento pendente por inscrição.
 - As chaves estrangeiras usam `ON DELETE RESTRICT`. A API não apaga nada: os registros mudam de estado.
 
@@ -575,6 +582,7 @@ Os erros de negócio são um `DomainError` com um código. A tabela de código p
 | DTOs com `class-validator` | Standard Schema (Zod) | Integração direta com o Swagger |
 | `fetch` nativo com `AbortSignal.timeout` | Biblioteca HTTP externa | Menos dependências, e o cliente fica fácil de simular nos testes |
 | Dinheiro em centavos inteiros | Decimal ou ponto flutuante | Evita erro de arredondamento |
+| Endpoints `approve` e `decline` | Receptor de webhooks | O staging não tem pagador e não envia webhooks, então não haveria o que receber |
 | Guard próprio com duas chaves fixas no ambiente | `@nestjs/authentication` e `@nestjs/authorization` | Os pacotes oficiais servem para chaves emitidas e guardadas em banco e para políticas por usuário. Duas chaves e dois papéis cabem em um guard de 70 linhas, sem duas dependências novas |
 
 ## Limitações conhecidas
@@ -582,6 +590,27 @@ Os erros de negócio são um `DomainError` com um código. A tabela de código p
 - As chaves de acesso identificam o aplicativo, não a pessoa. A chave cliente consulta qualquer inscrição ou pagamento cujo ID conheça. Separar os dados por participante exigiria login de participante, que está fora do escopo.
 - As chamadas ao gateway não têm nova tentativa automática, porque os `POST` do gateway não são idempotentes. Uma nova tentativa poderia criar uma segunda cobrança.
 - O limite exato de 24 horas da regra de cancelamento não tem teste automatizado.
+
+## API hospedada
+
+Não há versão hospedada. A API roda localmente, pelos passos de "Como executar".
+
+## Como o projeto foi desenvolvido
+
+Antes de escrever código, fechei o escopo, as regras de negócio, o desenho da arquitetura e um roteiro em fases. Os diagramas deste README vêm desse desenho e foram corrigidos sempre que o código mudou.
+
+O roteiro pôs os requisitos mínimos na frente, nesta ordem:
+
+1. Base do projeto: variáveis de ambiente validadas, banco com migrations, validação de entrada, formato de erro e Swagger UI.
+2. Eventos.
+3. Inscrições, com a reserva de vaga.
+4. Cliente do gateway, testado contra o staging antes de qualquer regra de pagamento depender dele.
+5. Pagamentos, cancelamento com reembolso e expiração de reservas.
+6. Revisão do Swagger, README e um teste do zero em um clone novo do repositório.
+
+Os testes foram escritos junto com cada módulo. Os outros diferenciais vieram depois do mínimo, um de cada vez: Docker da API, histórico de pagamentos com filtros, logs em JSON e chaves de acesso. Ficaram de fora o deploy e o receptor de webhooks, este porque o staging do gateway não envia webhooks.
+
+Cada item do roteiro virou um commit pequeno em Conventional Commits, e a documentação de cada parte entrou em um commit `docs:` logo depois. O histórico do git segue a ordem acima.
 
 ## Uso de inteligência artificial
 
@@ -609,3 +638,4 @@ Do módulo de eventos em diante, o trabalho foi dividido em tarefas. Em cada tar
 | Autenticação e autorização | A ferramenta escreveu o guard global das chaves de acesso (`src/common/auth/api-key.guard.ts`), os decorators `@ApiKeyAuth()` e `@AdminOnly()`, que também documentam o 401 e o 403 no Swagger, o esquema `X-API-Key` no documento OpenAPI, a validação das duas chaves na subida e os testes. Antes, consultou o guia oficial de autenticação do NestJS e optou por um guard próprio em vez de `@nestjs/authentication`, pelo motivo descrito em "Decisões e alternativas descartadas". | O e2e `test/auth.e2e-spec.ts` sobe a API com o guard e confere o 401 sem chave e com chave errada, o 403 da chave cliente em criar evento, listar o histórico, aprovar e recusar, e o acesso da chave admin. O teste do OpenAPI passou a exigir o esquema de segurança em todas as rotas e os códigos 401 e 403. Os testes unitários da configuração cobrem chave curta e chaves iguais. Com a API compilada no ar, a ferramenta repetiu as chamadas com `curl`, conferiu que as chaves não aparecem no log e renderizou o Swagger UI no Chrome headless: a página carregou com o botão Authorize e as 11 rotas. |
 | Teste do zero | A ferramenta clonou o repositório do GitHub em uma pasta nova e seguiu só este README. | Pelo Docker: `cp .env.example .env`, preenchimento do token e das chaves e `docker compose up -d --build`. O contêiner aplicou as migrations em um banco vazio, `/docs` respondeu 200 e o fluxo principal rodou contra o staging real: evento criado, inscrição feita, pagamento criado e aprovado no gateway, inscrição `confirmed` e o pagamento no histórico. Sem Docker para a API, no mesmo clone: `bun install`, `migration:run`, build, testes unitários (78) e e2e (109), todos passando. O token e as chaves não aparecem em nenhum commit do histórico. |
 | Coleção do Postman | A ferramenta gerou a coleção `postman/event-registration-api.postman_collection.json`, com o roteiro de teste em 12 passos e 6 casos de erro, cada um com um script que confere a resposta. | A ferramenta rodou a coleção com o newman contra a API do Docker ligada ao staging real: 18 requisições e 18 verificações, nenhuma falha. |
+| Conferência final | A ferramenta rodou as verificações do projeto, repetiu o fluxo principal contra o staging real e comparou este README com o enunciado do desafio e com o documento de arquitetura. Dessa comparação saíram a seção sobre como o projeto foi desenvolvido, a linha de `approve` e `decline` na tabela de decisões, a lista de colunas que podem ficar vazias e a árvore de pastas atualizada. | Lint, formatação e build sem apontamentos, 78 testes unitários e 111 e2e passando. Na API do Docker ligada ao staging, 18 chamadas tiveram o status esperado, entre elas criação, recusa, aprovação e reembolso no gateway. |
